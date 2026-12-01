@@ -1,48 +1,60 @@
 # query.engine status
 
-Checkpoint of an in-progress build. New software, developed 2026. No production use. No benchmarks run, no coverage measured (no coverage tool is installed in this environment).
+Round III checkpoint (stopped early on a usage limit). New software developed in 2026. No production use, no external users, no third party review. Proprietary, see LICENSE.
 
-## Verified (cargo test -j1: 57 tests, all passing)
-- 24 unit tests in src: value ordering and casts, row and key codecs, SQL lexer, parser (precedence, params, error positions, nesting limits), catalog serialisation, expression evaluation (LIKE, SUBSTR, ROUND exactness, 3-valued logic, overflow, vectorized vs scalar agreement), optimizer rules, cost model.
-- tests/storage_btree.rs (5): B+tree vs BTreeMap model over 6000 random ops, range scans, WAL durability across reopen with snapshot isolation, rollback, freed-page reuse.
-- tests/e2e.rs (19): DDL/DML round trips, defaults, constraints and statement atomicity, NULL semantics, arithmetic and functions, all join types under every join algorithm, aggregation, ordering and top-N, set operations, window functions, subqueries and CTEs, prepared statements and injection safety, transactions and snapshot isolation, persistence across reopen, page reuse, index use and maintenance, EXPLAIN ANALYZE, parse error positions, statement timeout and settings.
-- tests/crash.rs (6): real process aborts (child process) at 12 byte offsets inside a WAL commit (partial commits never visible, complete commit durable, earlier un-checkpointed commits survive, database stays writable); kill -9 of the qe CLI during 10 rounds of autocommit inserts (29565 rows survived in the last run, surviving rows always a gap-free prefix, index agrees, integrity ok); flipped byte in a data page detected; garbage after the last WAL commit discarded; damaged WAL frame followed by later commits reported as CORRUPTION.
-- tests/fuzz.rs (3): 12000 seeded mutations of a valid SQL corpus parsed and executed with no panic (1389 parsed, 393 executed ok, rest classified errors); 8000 random inputs; pathological shapes (deep nesting, 30000-term operator chains, 20000-way UNION, 5000-way JOIN, 5000 columns, 50000-item IN list, 1 MB literal).
-- SQLite differential harness (tests/diff/diff.py, Python sqlite3 as oracle, seeded random schemas, queries, DML, rollback checks, post-DML queries, integrity check; each query also run under hash/merge/nested-loop/naive/spill/tiny-batch configurations). Last run: seeds 0:40 small scale, 8190 statements, 0 divergences. Earlier runs: seeds 0:100 and 400:700 small, 1000:1006 large (spill), 0 divergences. Not yet wrapped as a cargo test; run it by hand (see Run).
+## Verified (cargo test -j1: 96 Rust tests plus 6 Python client tests, all passing)
+- Unit tests in src (24), tests/storage_btree.rs (5), tests/e2e.rs (19), tests/crash.rs (6), tests/fuzz.rs (3): as in the previous checkpoint.
+- tests/concurrency.rs (11): uncommitted writes invisible, repeatable read, stale snapshot write rejected, abandoned write transaction frees the writer, writer wait bounded by statement_timeout, blocked writer proceeds, 12 connections inserting without loss, bank transfer invariant with 4 writers and 3 readers (600 commits, retries counted), long reader across checkpoints, concurrent DDL and queries, reopen after load.
+- tests/spill.rs (5): every buffering operator (sort, aggregate, distinct, three join algorithms, semi/anti, set operations, window) compared with an unlimited run under a 512 KB limit, real spill asserted, peak asserted within 3x the limit, closed form check, spill files removed on error and on abandoned results, 4 KB starvation fails cleanly, EXPLAIN ANALYZE reports spill.
+- tests/network.rs (12): in-process server with the Rust client (types, parameters, injection strings, error classes), authentication (wrong, missing, skipped, replayed proof, per connection nonce), protocol abuse (bad JSON, oversize line, row cap), connection limit and memory ceiling, per connection transactions, idle transaction timeout, 8 concurrent clients, server stop, the real qe-server binary (refuses unsafe configs, SIGKILL then recovery, SIGTERM clean exit with checkpointed log) and the Python client tests (6) against the binary.
+- tests/cli.rs (5): table/csv/tsv/json output, exit codes, files, stdin, settings, --check on healthy and corrupted files.
+- tests/differential.rs (2): wraps the SQLite harness (seeds 0:12 small, one large spilling seed). Larger manual runs this round, all 0 divergences: seeds 2000:2120 (24675 statements), 5000:5600 (123360 statements), large 3000:3012 (2233 statements).
+- tests/catalog_cache.rs (2) and tests/txn_scale.rs (2): regression tests for the defects below, each confirmed to fail without its fix.
 
-## Defects found and fixed this session
-- Differential harness: NULLIF/COALESCE/LEAST/GREATEST wrongly treated as null-rejecting in the optimizer; negative zero ordering and index key encoding; ROUND on exact binary value; IN-subquery containing only NULLs; memory starvation across operators (now per-operator budgets); aggregate spill level accumulation; NULL-key rows lost in hash join build.
-- Fuzz test: stack overflow on long left-associative chains (20000-term `1+1+...`, long UNION and JOIN chains). The parser now bounds chain depth (MAX_CHAIN, relational nodes weighted) and returns a PARSE error.
+## Coverage (cargo llvm-cov with LLVM 20 tools, before the CLI, catalog and savepoint tests were added)
+Lines 89.86 percent, functions 89.39 percent, regions 87.61 percent over src. Table in docs/coverage/summary-123ebb5+.txt. Branch coverage is NOT measured (needs nightly). The measurement predates tests/cli.rs, catalog_cache.rs and txn_scale.rs; it has not been rerun.
 
-## Implemented
-- Storage: 4 KiB CRC32 pages, WAL pager, single writer plus snapshot readers, buffer pool, free list, savepoints, B+tree with overflow pages, catalog, ANALYZE statistics, PRAGMA integrity_check.
-- SQL: lexer, parser (SELECT, joins, set ops, CTEs, subqueries, windows, DML, DDL, EXPLAIN [ANALYZE], PRAGMA, SET, SHOW, DESCRIBE).
-- Planning: binder, logical optimizer (decorrelation, folding, pushdown, pruning), cost model, DP join ordering, algorithm choice.
-- Executor: scans (table, rowid range, index), filter, project, limit, external merge sort, bounded top-N, hash aggregate with partitioned spill, distinct, set operations, Grace hash join with recursive repartition, merge join, block nested loop join with spill, streamed window functions, per-operator memory budgets, statement timeout.
-- Database API (src/db.rs): connections, prepared statements, DML/DDL, autocommit and explicit transactions, settings, EXPLAIN ANALYZE.
-- CLI (src/bin/qe.rs): REPL, -c/-f, table/csv/tsv/json output, JSON batch mode.
+## Benchmarks
+bench/qe_bench.rs (`cargo bench --bench qe_bench`, `QE_BENCH_QUICK=1` for 50000 rows) covers load, scans, aggregates, sorts, windows, joins per algorithm, spill, index lookups, network round trips, transaction throughput with and without fsync, concurrent writers and recovery after abort. The full 500000 row run was NOT completed (an earlier attempt aborted on the catalog defect below; the rerun was stopped at this checkpoint). Recorded run: 50000 fact rows, 2 CPUs shared with other builders, load average 2.66 at start, ext4 on a VM disk, results in bench/results/quick-50k.log and quick-50k.json. Headline numbers from that run (noisy, single run, medians of 3):
+- bulk load in one transaction with fsync: 43600 rows/s; CREATE INDEX 1.06 M rows/s
+- count(*) scan 6.7 M rows/s; group by 1000 groups 3.7 M rows/s; sort of 50000 rows 22 ms; hash join of facts x dims with aggregation 17 ms; merge join 32 ms
+- spilling under 8 MB: sort 27 ms, group by id 33 ms (327 KB spilled), self hash join 52 ms (1.3 MB spilled)
+- point lookup by primary key 7300 per second (p50 118 us), by secondary index 5600 per second; full scan alternative 124 per second
+- autocommit insert: 2900 commits/s with fsync, 29900 without; 1000 row transactions 65000 rows/s with fsync; concurrent writers do not scale (single writer)
+- network, loopback, one client: 6600 requests/s, p50 130 us; 4 clients 11600 requests/s; 50000 row result 87 ms
+- recovery after abort: 203 MiB WAL (5000 commits, 500000 rows) opened in 642 ms
+- one transaction of 500000 rows loaded at 41000 rows/s in the aborted full run (after the savepoint fix)
+No comparison with other engines was made.
 
-## Known limitations (documented, not defects)
-- Correlated subqueries only as top-level WHERE conjuncts (EXISTS, NOT EXISTS, positive IN); elsewhere UNSUPPORTED.
-- A window partition and IN-subquery result and DISTINCT-aggregate sets must fit in memory; a single heavily skewed join key can raise a RESOURCE error.
-- RANGE frames with offsets unsupported. Window output columns are named like `sum#0`.
-- UPDATE applies row by row (transient unique conflicts can fail). BEGIN holds the single writer gate on first DML.
-- Parser caps: nesting 128, operator chain 1000, set operation or join chain about 250.
-- No parallel query execution.
+## Defects found and fixed this round
+- Catalog cache keyed by commit sequence only; a checkpoint restarts the sequence, so a stale catalog could be reused. Effects reproduced: a CREATE INDEX lost from the catalog after ANALYZE (orphaned pages, integrity_check complaint) and duplicate automatic row ids across concurrent autocommit writers. Fixed with an (epoch, seq) version. Found by the benchmark.
+- Statement savepoints copied the whole dirty page map, so statement cost grew with transaction size (300000 inserts in one transaction: 20.9 s before, 8.5 s after). Replaced by an undo log.
+- Racy assertion in a new DDL test fixed.
+- Writers waiting for the writer gate now honour statement_timeout (new capability, tested).
 
-## Not started
-- Concurrency stress test and dedicated spill-vs-unlimited cargo tests (spill is covered only through the differential harness), cargo wrapper for the differential harness.
-- Benchmarks (bench/), coverage measurement, TCP server and auth, Python client, Dockerfile, CI.
-- Docs (README, ARCHITECTURE, TESTING, supported SQL), ADRs (docs/adr), NOTICE.md with cargo tree inventory, tools/ measurement script, DOSSIER.md.
+## Implemented this round
+Network server (src/server.rs, src/bin/qe-server.rs): line JSON protocol, challenge response token auth, limits, idle timeouts, SIGINT/SIGTERM clean shutdown. Rust client (src/client.rs), Python client (clients/python/qeclient.py). Docs: ARCHITECTURE, API, SECURITY, LIMITATIONS, OPERATIONS, TROUBLESHOOTING, DEVELOPMENT, nine ADRs (docs/adr). Dockerfile and CI workflow written but NOT run (no Docker daemon, no CI here); clippy was NOT run, so the CI `-D warnings` step is unverified. SBOM (sbom.cdx.json) and NOTICE.md generated by tools/sbom.py from Cargo.lock. tools/measure.sh and tools/loc.py.
+
+## Source measurement (tools/loc.py at this checkpoint)
+Application Rust 14278 lines (13447 non-blank) in 38 files, 692 fn, 169 types; Python client 158 lines. Tests: Rust unit tests inside src 315 lines, Rust integration tests 2305 lines in 12 files, Python tests (harness and client) 967 lines. Benchmark program 493 lines.
+
+## Known limitations
+See docs/LIMITATIONS.md. Main ones: correlated subqueries only as top level WHERE conjuncts (2.2 to 2.5 percent of generated differential statements), no parallel execution, one writer, window partition and IN-subquery results must fit in memory, no TLS, single shared token and role, no VACUUM or online backup, Linux only.
+
+## Not done (docs and measurements)
+- README.md, CHANGELOG.md, docs/TESTING.md, docs/BENCHMARKS.md, docs/DEPLOYMENT.md, DOSSIER.md. Some docs reference them (TESTING.md, BENCHMARKS.md, CHANGELOG.md, DEPLOYMENT.md); those links are dangling until written.
+- Full 500000 row benchmark rerun, coverage rerun, clippy, cargo audit, docker build.
 
 ## Next steps, in order
-1. tests/concurrency.rs (readers during a writer, stale-snapshot error, many connections) and tests/spill.rs (sort/aggregate/join under tiny memory vs unlimited); tests/differential.rs running diff.py for a fixed seed range.
-2. Larger differential runs (large scale, more seeds), record exact counts.
-3. Benchmarks under bench/ with reproducible workloads; try `rustup component add llvm-tools` for coverage.
-4. Server, auth, Python client; Dockerfile, CI.
-5. README, ARCHITECTURE, TESTING, ADRs, NOTICE.md, tools/ script, DOSSIER.md.
+1. Run `tools/measure.sh` on a quiet machine (full benchmark), keep bench/results.
+2. Rerun coverage (see docs/DEVELOPMENT.md) and replace docs/coverage.
+3. Write TESTING.md, BENCHMARKS.md, DEPLOYMENT.md, CHANGELOG.md, README.md, DOSSIER.md from measured results only.
+4. Run `cargo clippy --all-targets`, fix warnings; try `docker build`.
+5. Consider a differential configuration with a tiny checkpoint threshold (the harness missed the catalog cache defect because it never checkpoints mid run).
 
 ## Run
 - Tests: `cargo test -j1`
-- Differential: `cargo build --release && python3 tests/diff/diff.py --qe target/release/qe --seeds 0:100` (add `--scale large` for spill configs)
+- Differential: `cargo build --release && python3 tests/diff/diff.py --qe target/release/qe --seeds 0:100` (add `--scale large`)
+- Benchmark: `QE_BENCH_QUICK=1 cargo bench --bench qe_bench`; full: `tools/measure.sh`
+- Server: `target/release/qe-server my.qdb --listen 127.0.0.1:7878 --token-file token`
 - CLI: `target/release/qe my.db -c "SELECT 1"`
