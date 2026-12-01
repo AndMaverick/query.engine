@@ -5,3 +5,4 @@ pub mod value;
 pub mod batch;
 pub mod plan;
 pub mod exec;
+pub mod db;

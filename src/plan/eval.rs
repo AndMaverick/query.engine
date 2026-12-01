@@ -279,7 +279,7 @@ fn eval_subquery(s: &SubqueryExpr, test: Option<Value>) -> Result<Value> {
         (SubKind::Exists, SubResult::Exists(b)) => Value::Bool(*b != s.negated),
         (SubKind::In, SubResult::Set { values, has_null }) => {
             let t = test.unwrap_or(Value::Null);
-            let found = if values.is_empty() {
+            let found = if values.is_empty() && !*has_null {
                 Some(false)
             } else if t.is_null() {
                 None

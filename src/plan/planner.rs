@@ -91,7 +91,7 @@ impl Planner<'_> {
     }
 
     /// Plan subqueries nested inside expressions.
-    fn px(&self, e: Expr) -> Result<Expr> {
+    pub fn px(&self, e: Expr) -> Result<Expr> {
         if !e.has_subquery() {
             return Ok(e);
         }
