@@ -1,0 +1,6 @@
+target
+.git
+*.qdb
+*.qdb-wal
+bench/results
+tests/diff/failures

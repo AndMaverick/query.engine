@@ -146,7 +146,7 @@ impl Default for Config {
 pub struct Database {
     pager: Arc<Pager>,
     cfg: Config,
-    cat_cache: Mutex<Option<(u64, Arc<Catalog>)>>,
+    cat_cache: Mutex<Option<((u64, u64), Arc<Catalog>)>>,
     remove_on_drop: Vec<PathBuf>,
     pub queries: AtomicU64,
 }
@@ -187,17 +187,17 @@ impl Database {
         self.pager.checkpoint()
     }
 
-    fn catalog_at(&self, seq: u64, view: &dyn PageRead, root: PageId) -> Result<Arc<Catalog>> {
+    fn catalog_at(&self, version: (u64, u64), view: &dyn PageRead, root: PageId) -> Result<Arc<Catalog>> {
         {
             let g = self.cat_cache.lock().unwrap();
             if let Some((s, c)) = g.as_ref() {
-                if *s == seq {
+                if *s == version {
                     return Ok(c.clone());
                 }
             }
         }
         let c = Arc::new(Catalog::load(view, root)?);
-        *self.cat_cache.lock().unwrap() = Some((seq, c.clone()));
+        *self.cat_cache.lock().unwrap() = Some((version, c.clone()));
         Ok(c)
     }
 
@@ -563,7 +563,7 @@ impl Connection {
                     return Err(Error::Txn("a transaction is already active".into()));
                 }
                 let snap = Arc::new(self.db.pager.snapshot());
-                let cat = self.db.catalog_at(snap.seq(), &*snap, snap.header.catalog_root)?;
+                let cat = self.db.catalog_at(snap.version(), &*snap, snap.header.catalog_root)?;
                 self.txn = Txn::Read { snap, cat };
                 Ok(Output::Done("BEGIN".into()))
             }
@@ -604,7 +604,7 @@ impl Connection {
         match &self.txn {
             Txn::Auto => {
                 let snap = Arc::new(self.db.pager.snapshot());
-                let cat = self.db.catalog_at(snap.seq(), &*snap, snap.header.catalog_root)?;
+                let cat = self.db.catalog_at(snap.version(), &*snap, snap.header.catalog_root)?;
                 Ok(ReadCtx { view: snap, cat, materialize: false })
             }
             Txn::Read { snap, cat } => Ok(ReadCtx { view: snap.clone(), cat: cat.clone(), materialize: false }),
@@ -798,7 +798,7 @@ impl Connection {
         let wait = if self.settings.timeout_ms > 0 { Some(Duration::from_millis(self.settings.timeout_ms)) } else { None };
         if let Txn::Read { snap, cat } = &self.txn {
             let tx = self.db.pager.begin_write_timeout(wait)?;
-            if tx.snapshot_seq() != snap.seq() {
+            if tx.snapshot_version() != snap.version() {
                 return Err(Error::Txn("another writer committed since this transaction began; roll back and retry".into()));
             }
             let cat = (**cat).clone();
@@ -822,7 +822,7 @@ impl Connection {
             }
             Txn::Auto => {
                 let tx = Arc::new(self.db.pager.begin_write_timeout(wait)?);
-                let mut cat = (*self.db.catalog_at(tx.snapshot_seq(), &*tx, tx.header().catalog_root)?).clone();
+                let mut cat = (*self.db.catalog_at(tx.snapshot_version(), &*tx, tx.header().catalog_root)?).clone();
                 let r = f(&tx, &mut cat)?;
                 match Arc::try_unwrap(tx) {
                     Ok(tx) => tx.commit()?,

@@ -167,6 +167,9 @@ struct State {
     /// page -> ascending list of (commit seq, frame number)
     index: HashMap<PageId, Vec<(u64, u32)>>,
     seq: u64,
+    /// Incremented every time a checkpoint restarts `seq` at zero, so (epoch, seq) identifies
+    /// one committed state for the life of the process.
+    epoch: u64,
     header: DbHeader,
 }
 
@@ -283,7 +286,7 @@ impl Pager {
             file,
             wal_file,
             wal: Mutex::new(WalMeta { salt: 0, frames: 0 }),
-            state: RwLock::new(State { index: HashMap::new(), seq: 0, header: pager_hdr }),
+            state: RwLock::new(State { index: HashMap::new(), seq: 0, epoch: 0, header: pager_hdr }),
             readers: Mutex::new(BTreeMap::new()),
             pool: Pool::new(opts.pool_pages),
             gate: (Mutex::new(false), Condvar::new()),
@@ -433,13 +436,13 @@ impl Pager {
         let st = self.state.read().unwrap();
         let seq = st.seq;
         *self.readers.lock().unwrap().entry(seq).or_insert(0) += 1;
-        Snapshot { pager: self.clone(), seq, header: st.header, registered: true }
+        Snapshot { pager: self.clone(), seq, epoch: st.epoch, header: st.header, registered: true }
     }
 
     /// Snapshot that does not hold back checkpoints (used by the writer, which owns the gate).
     fn writer_snapshot(self: &Arc<Pager>) -> Snapshot {
         let st = self.state.read().unwrap();
-        Snapshot { pager: self.clone(), seq: st.seq, header: st.header, registered: false }
+        Snapshot { pager: self.clone(), seq: st.seq, epoch: st.epoch, header: st.header, registered: false }
     }
 
     pub fn active_readers(&self) -> usize {
@@ -573,6 +576,7 @@ impl Pager {
         meta.frames = 0;
         st.index.clear();
         st.seq = 0;
+        st.epoch += 1;
         self.pool.clear();
         self.stats.checkpoints.fetch_add(1, Ordering::Relaxed);
         Ok(true)
@@ -626,11 +630,18 @@ pub trait PageRead: Send + Sync {
 pub struct Snapshot {
     pager: Arc<Pager>,
     seq: u64,
+    epoch: u64,
     pub header: DbHeader,
     registered: bool,
 }
 
 impl Snapshot {
+    /// Identifies the committed state this snapshot sees, unique for the life of the process.
+    /// The commit sequence number alone is not enough: a checkpoint restarts it at zero.
+    pub fn version(&self) -> (u64, u64) {
+        (self.epoch, self.seq)
+    }
+
     pub fn seq(&self) -> u64 {
         self.seq
     }
@@ -703,6 +714,10 @@ impl WriteTx {
     }
     pub fn snapshot_seq(&self) -> u64 {
         self.snap.seq
+    }
+    /// See [`Snapshot::version`].
+    pub fn snapshot_version(&self) -> (u64, u64) {
+        self.snap.version()
     }
     pub fn dirty_pages(&self) -> usize {
         self.inner.lock().unwrap().pages.len()
