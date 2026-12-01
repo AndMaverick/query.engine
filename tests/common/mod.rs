@@ -37,3 +37,52 @@ impl Rng {
         self.next() % n
     }
 }
+
+use query_engine::db::{Config, Connection, Database};
+use query_engine::value::Value;
+use std::sync::Arc;
+
+pub fn test_config() -> Config {
+    Config { sync: false, ..Config::default() }
+}
+
+/// A private temporary database and one connection to it.
+pub fn mem() -> (Arc<Database>, Connection) {
+    let db = Database::open(":memory:", test_config()).unwrap();
+    let c = db.connect();
+    (db, c)
+}
+
+pub fn show(v: &Value) -> String {
+    match v {
+        Value::Null => "NULL".into(),
+        Value::Text(s) => s.to_string(),
+        other => other.to_text(),
+    }
+}
+
+/// Run a query and render every cell as text (NULL as `NULL`).
+pub fn q(c: &mut Connection, sql: &str) -> Vec<Vec<String>> {
+    match c.execute(sql).and_then(|o| o.rows()) {
+        Ok(rows) => rows.iter().map(|r| r.iter().map(show).collect()).collect(),
+        Err(e) => panic!("query failed: {sql}\n  {e}"),
+    }
+}
+
+pub fn run(c: &mut Connection, sql: &str) {
+    if let Err(e) = c.script(sql) {
+        panic!("statement failed: {sql}\n  {e}");
+    }
+}
+
+/// Error code of a failing statement.
+pub fn err(c: &mut Connection, sql: &str) -> String {
+    match c.execute(sql).and_then(|o| o.rows()) {
+        Ok(_) => panic!("expected an error from: {sql}"),
+        Err(e) => e.code().to_string(),
+    }
+}
+
+pub fn rows(v: &[&[&str]]) -> Vec<Vec<String>> {
+    v.iter().map(|r| r.iter().map(|s| s.to_string()).collect()).collect()
+}
