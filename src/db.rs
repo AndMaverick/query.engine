@@ -783,8 +783,9 @@ impl Connection {
     /// their own transaction's writes. Inside an explicit transaction a failing statement is
     /// rolled back to its savepoint and leaves the transaction usable.
     fn with_write<R>(&mut self, f: impl FnOnce(&Arc<WriteTx>, &mut Catalog) -> Result<R>) -> Result<R> {
+        let wait = if self.settings.timeout_ms > 0 { Some(Duration::from_millis(self.settings.timeout_ms)) } else { None };
         if let Txn::Read { snap, cat } = &self.txn {
-            let tx = self.db.pager.begin_write()?;
+            let tx = self.db.pager.begin_write_timeout(wait)?;
             if tx.snapshot_seq() != snap.seq() {
                 return Err(Error::Txn("another writer committed since this transaction began; roll back and retry".into()));
             }
@@ -805,7 +806,7 @@ impl Connection {
                 }
             }
             Txn::Auto => {
-                let tx = Arc::new(self.db.pager.begin_write()?);
+                let tx = Arc::new(self.db.pager.begin_write_timeout(wait)?);
                 let mut cat = (*self.db.catalog_at(tx.snapshot_seq(), &*tx, tx.header().catalog_root)?).clone();
                 let r = f(&tx, &mut cat)?;
                 match Arc::try_unwrap(tx) {

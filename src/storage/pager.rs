@@ -461,12 +461,28 @@ impl Pager {
     // ------------------------------------------------------------- writing
 
     pub fn begin_write(self: &Arc<Pager>) -> Result<WriteTx> {
+        self.begin_write_timeout(None)
+    }
+
+    /// Like [`Pager::begin_write`] but gives up with a transaction error after `wait` when the
+    /// single writer gate is still held by another transaction.
+    pub fn begin_write_timeout(self: &Arc<Pager>, wait: Option<std::time::Duration>) -> Result<WriteTx> {
         if self.poisoned.load(Ordering::SeqCst) {
             return Err(Error::Io(std::io::Error::other("pager is poisoned by an earlier failed write; reopen the database")));
         }
+        let deadline = wait.map(|w| std::time::Instant::now() + w);
         let mut g = self.gate.0.lock().unwrap();
         while *g {
-            g = self.gate.1.wait(g).unwrap();
+            match deadline {
+                None => g = self.gate.1.wait(g).unwrap(),
+                Some(d) => {
+                    let now = std::time::Instant::now();
+                    if now >= d {
+                        return Err(Error::Txn("timed out waiting for the writer lock held by another transaction".into()));
+                    }
+                    g = self.gate.1.wait_timeout(g, d - now).unwrap().0;
+                }
+            }
         }
         *g = true;
         drop(g);
