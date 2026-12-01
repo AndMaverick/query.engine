@@ -1,0 +1,6 @@
+/target
+*.qdb
+*.qdb-wal
+*.tmp
+__pycache__/
+bench/results/*.tmp

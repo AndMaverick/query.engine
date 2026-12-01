@@ -1,0 +1,38 @@
+[package]
+name = "query-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Embedded and networked analytical SQL database engine"
+license-file = "LICENSE"
+publish = false
+
+[lib]
+name = "query_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "qe"
+path = "src/bin/qe.rs"
+
+[dependencies]
+crc32fast = "1.5"
+serde_json = "1.0"
+sha2 = "0.11"
+subtle = "2.6"
+
+[dev-dependencies]
+proptest = "1.12"
+
+[profile.dev]
+opt-level = 1
+debug = 1
+
+[profile.test]
+opt-level = 1
+debug = 1
+
+[profile.release]
+opt-level = 3
+codegen-units = 4
+debug = false
