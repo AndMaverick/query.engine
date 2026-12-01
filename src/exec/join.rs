@@ -128,6 +128,14 @@ impl Logic {
         if self.build_left { nulls(self.lw).chain(probe).collect() } else { probe.into_iter().chain(nulls(self.rw)).collect() }
     }
 
+    fn emit_null_build(&self, row: &Row, out: &mut OutBuf) {
+        if self.preserve_build {
+            out.push_row(self.padded_build(row));
+        } else if self.semi_anti && self.build_left && self.kind == JoinType::Anti {
+            out.push_row(row.iter().cloned());
+        }
+    }
+
     fn padded_build(&self, build: &[Value]) -> Row {
         if self.build_left { build.iter().cloned().chain(nulls(self.rw)).collect() } else { nulls(self.lw).chain(build.iter().cloned()).collect() }
     }
@@ -287,6 +295,12 @@ impl HashJoinOp {
             while i < b.len {
                 let row = b.row(i);
                 let key = self.lg.key_of(&row, &kcols, i);
+                if key.is_none() {
+                    // A build row with a NULL key can never match: emit it now if the join owes it, never store it.
+                    self.lg.emit_null_build(&row, &mut self.out);
+                    i += 1;
+                    continue;
+                }
                 match core.add(row, key) {
                     Ok(()) => i += 1,
                     Err(_) => {
@@ -337,6 +351,8 @@ impl HashJoinOp {
             let mut rd = run.reader()?;
             let mut pending: Vec<Row> = Vec::new();
             let mut overflow = false;
+            // Rows owed by this partition are held back until it is known to fit (otherwise it is split and re-read).
+            let mut tmp = OutBuf::new(self.out.cols.len(), usize::MAX);
             'load: loop {
                 pending.clear();
                 for _ in 0..1024 {
@@ -352,6 +368,10 @@ impl HashJoinOp {
                 let kcols = self.lg.build_keys().iter().map(|e| eval_batch(e, &b)).collect::<Result<Vec<_>>>()?;
                 for (i, row) in pending.drain(..).enumerate() {
                     let key = self.lg.key_of(&row, &kcols, i);
+                    if key.is_none() {
+                        self.lg.emit_null_build(&row, &mut tmp);
+                        continue;
+                    }
                     if core.add(row, key).is_err() {
                         overflow = true;
                         break 'load;
@@ -395,6 +415,9 @@ impl HashJoinOp {
                     queue.push_front(s);
                 }
                 return Ok(None);
+            }
+            if let Some(b) = tmp.take() {
+                self.out.push_batch(&b);
             }
         }
         // Open file handles stay valid after the run files are removed when `pair` drops.
@@ -549,11 +572,13 @@ impl MergeJoinOp {
     pub fn new(left: BoxOp, right: BoxOp, kind: JoinType, keys: Vec<(Expr, Expr)>, residual: Option<Expr>, lw: usize, rw: usize, ctx: Arc<ExecCtx>) -> MergeJoinOp {
         let (kl, kr): (Vec<Expr>, Vec<Expr>) = keys.into_iter().unzip();
         let sort_keys = |ks: &[Expr]| -> Vec<SortKey> { ks.iter().map(|e| SortKey { expr: e.clone(), desc: false, nulls_first: true }).collect() };
-        let ls: BoxOp = Box::new(SortOp::new(left, sort_keys(&kl), lw, ctx.clone()));
-        let rs: BoxOp = Box::new(SortOp::new(right, sort_keys(&kr), rw, ctx.clone()));
+        // The operator's budget is split among its two sorts and the buffer for a group of equal keys.
+        let third = (ctx.mem.limit() / 3).max(super::MIN_OP_BUDGET);
+        let ls: BoxOp = Box::new(SortOp::new(left, sort_keys(&kl), lw, ctx.with_budget(third)));
+        let rs: BoxOp = Box::new(SortOp::new(right, sort_keys(&kr), rw, ctx.with_budget(third)));
         let out_w = if kind.left_only() { lw } else { lw + rw };
         let size = ctx.batch_size;
-        let res = Reservation::new(&ctx.mem);
+        let res = Reservation::new(&ctx.mem.child(third));
         MergeJoinOp { kind, left: Side::new(ls, kl), right: Side::new(rs, kr), residual, lw, rw, ctx, out: OutBuf::new(out_w, size), ready: VecDeque::new(), finished: false, res }
     }
 

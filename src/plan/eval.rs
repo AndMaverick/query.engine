@@ -135,6 +135,41 @@ pub fn like_match(text: &str, pat: &str) -> bool {
     pi == p.len()
 }
 
+/// ROUND with SQLite's results: halves round away from zero and the decision uses the exact
+/// binary value of `x`, so `round(0.075, 2)` is 0.07 because 0.075 is stored slightly below.
+pub fn round_decimal(x: f64, n: usize) -> f64 {
+    if !x.is_finite() || x.abs() >= 4503599627370496.0 {
+        return x;
+    }
+    if n == 0 {
+        return ((x + if x < 0.0 { -0.5 } else { 0.5 }) as i64) as f64;
+    }
+    // Exact decimal expansion with enough extra digits to see the digit after the cut.
+    let s = format!("{:.*}", n + 25, x.abs());
+    let (int_part, frac) = s.split_once('.').expect("fixed notation always has a point");
+    let mut digits: Vec<u8> = int_part.bytes().chain(frac.bytes().take(n)).collect();
+    if frac.as_bytes()[n] >= b'5' {
+        let mut i = digits.len();
+        loop {
+            if i == 0 {
+                digits.insert(0, b'1');
+                break;
+            }
+            i -= 1;
+            if digits[i] == b'9' {
+                digits[i] = b'0';
+            } else {
+                digits[i] += 1;
+                break;
+            }
+        }
+    }
+    let int_len = digits.len() - n;
+    let text = format!("{}.{}", String::from_utf8_lossy(&digits[..int_len]), String::from_utf8_lossy(&digits[int_len..]));
+    let v: f64 = text.parse().unwrap_or(x.abs());
+    if x < 0.0 { -v } else { v }
+}
+
 fn text_arg(v: &Value) -> String {
     v.to_text()
 }
@@ -250,12 +285,7 @@ pub fn apply_scalar(f: ScalarFn, a: &[Value]) -> Result<Value> {
         Round => {
             let x = a[0].as_f64().ok_or_else(|| Error::type_err("round() needs a number"))?;
             let n = if a.len() > 1 { int_arg(&a[1])?.clamp(0, 30) } else { 0 };
-            if n == 0 {
-                Value::real(x.round())
-            } else {
-                let m = 10f64.powi(n as i32);
-                Value::real((x * m).round() / m)
-            }
+            Value::real(round_decimal(x, n as usize))
         }
         Instr => {
             let (h, n) = (text_arg(&a[0]), text_arg(&a[1]));
@@ -555,6 +585,18 @@ pub fn select_true(pred: &Expr, b: &Batch) -> Result<Vec<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn round_matches_exact_binary_value() {
+        assert_eq!(round_decimal(0.075, 2), 0.07);
+        assert_eq!(round_decimal(0.125, 2), 0.13);
+        assert_eq!(round_decimal(-0.125, 2), -0.13);
+        assert_eq!(round_decimal(2.5, 0), 3.0);
+        assert_eq!(round_decimal(-2.5, 0), -3.0);
+        assert_eq!(round_decimal(1.005, 2), 1.0);
+        assert_eq!(round_decimal(9.999, 2), 10.0);
+        assert_eq!(round_decimal(123.456, 1), 123.5);
+    }
 
     #[test]
     fn like_patterns() {

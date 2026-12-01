@@ -15,11 +15,18 @@ pub struct MemTracker {
     peak: AtomicUsize,
     pub spilled_bytes: AtomicU64,
     pub spill_files: AtomicU64,
+    /// A per operator tracker reports its usage to the query level tracker as well.
+    parent: Option<Arc<MemTracker>>,
 }
 
 impl MemTracker {
     pub fn new(limit: usize) -> Arc<MemTracker> {
-        Arc::new(MemTracker { limit, used: AtomicUsize::new(0), peak: AtomicUsize::new(0), spilled_bytes: AtomicU64::new(0), spill_files: AtomicU64::new(0) })
+        Arc::new(MemTracker { limit, used: AtomicUsize::new(0), peak: AtomicUsize::new(0), spilled_bytes: AtomicU64::new(0), spill_files: AtomicU64::new(0), parent: None })
+    }
+    /// A tracker with its own byte limit whose usage also counts toward this tracker's totals.
+    /// Each buffering operator gets one, so concurrently running operators cannot starve each other.
+    pub fn child(self: &Arc<Self>, limit: usize) -> Arc<MemTracker> {
+        Arc::new(MemTracker { limit, used: AtomicUsize::new(0), peak: AtomicUsize::new(0), spilled_bytes: AtomicU64::new(0), spill_files: AtomicU64::new(0), parent: Some(self.clone()) })
     }
     pub fn limit(&self) -> usize {
         self.limit
@@ -39,6 +46,9 @@ impl MemTracker {
             match self.used.compare_exchange(cur, cur + n, Ordering::SeqCst, Ordering::SeqCst) {
                 Ok(_) => {
                     self.peak.fetch_max(cur + n, Ordering::SeqCst);
+                    if let Some(p) = &self.parent {
+                        p.force_reserve(n);
+                    }
                     return true;
                 }
                 Err(c) => cur = c,
@@ -48,9 +58,15 @@ impl MemTracker {
     fn force_reserve(&self, n: usize) {
         let v = self.used.fetch_add(n, Ordering::SeqCst) + n;
         self.peak.fetch_max(v, Ordering::SeqCst);
+        if let Some(p) = &self.parent {
+            p.force_reserve(n);
+        }
     }
     fn release(&self, n: usize) {
         self.used.fetch_sub(n, Ordering::SeqCst);
+        if let Some(p) = &self.parent {
+            p.release(n);
+        }
     }
 }
 

@@ -288,12 +288,12 @@ impl Aggregator {
             for w in parts {
                 self.spilled += w.bytes;
                 if w.rows > 0 {
-                    pending.push(w.finish()?);
+                    pending.push((w.finish()?, self.level + 1));
                 }
             }
         }
         let groups: Vec<(GroupKey, Vec<Acc>)> = self.map.drain().collect();
-        Ok(AggStream { g: self.g, specs: self.specs.clone(), groups: groups.into_iter(), pending, res: Some(std::mem::replace(&mut self.res, Reservation::new(&self.ctx.mem))), ctx: self.ctx.clone(), level: self.level, spilled: self.spilled })
+        Ok(AggStream { g: self.g, specs: self.specs.clone(), groups: groups.into_iter(), pending, res: Some(std::mem::replace(&mut self.res, Reservation::new(&self.ctx.mem))), ctx: self.ctx.clone(), spilled: self.spilled })
     }
 }
 
@@ -301,10 +301,10 @@ pub struct AggStream {
     g: usize,
     specs: Arc<Vec<Spec>>,
     groups: std::vec::IntoIter<(GroupKey, Vec<Acc>)>,
-    pending: Vec<SpillRun>,
+    /// Spilled partitions with the repartitioning level at which each is processed.
+    pending: Vec<(SpillRun, u32)>,
     res: Option<Reservation>,
     ctx: Arc<ExecCtx>,
-    level: u32,
     pub spilled: u64,
 }
 
@@ -333,12 +333,9 @@ impl AggStream {
                     r.shrink_all();
                 }
             }
-            let Some(run) = self.pending.pop() else { return Ok(out) };
+            let Some((run, level)) = self.pending.pop() else { return Ok(out) };
             self.ctx.check_deadline()?;
-            if self.level + 1 > MAX_LEVEL {
-                return Err(Error::Resource("aggregation does not fit in the memory limit even after repartitioning".into()));
-            }
-            let mut sub = Aggregator::new(self.g, self.specs.clone(), self.ctx.clone(), self.level + 1);
+            let mut sub = Aggregator::new(self.g, self.specs.clone(), self.ctx.clone(), level);
             let mut rd = run.reader()?;
             while let Some(r) = rd.next_row()? {
                 sub.add_row(&r)?;
@@ -350,7 +347,6 @@ impl AggStream {
             self.groups = s.groups;
             self.pending.extend(s.pending);
             self.res = s.res;
-            self.level = s.level;
         }
     }
 }

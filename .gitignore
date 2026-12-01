@@ -4,3 +4,4 @@
 *.tmp
 __pycache__/
 bench/results/*.tmp
+tests/diff/failures/

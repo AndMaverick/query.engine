@@ -36,7 +36,29 @@ pub struct ExecCtx {
     pub deadline: Option<Instant>,
 }
 
+/// Smallest working budget given to any buffering operator, whatever the query limit.
+pub const MIN_OP_BUDGET: usize = 8 * 1024;
+
+/// How many budget shares a plan node needs: buffering operators get one, a merge join three
+/// (two sorts and the group of equal keys), streaming operators none.
+fn weight(p: &PhysicalPlan) -> usize {
+    match &p.op {
+        PhysOp::HashAggregate { .. } | PhysOp::Distinct { .. } | PhysOp::SetOp { .. } | PhysOp::Window { .. } | PhysOp::Sort { .. } | PhysOp::HashJoin { .. } | PhysOp::NestedLoopJoin { .. } => 1,
+        PhysOp::MergeJoin { .. } => 3,
+        _ => 0,
+    }
+}
+
+fn total_weight(p: &PhysicalPlan) -> usize {
+    weight(p) + p.children().iter().map(|c| total_weight(c)).sum::<usize>()
+}
+
 impl ExecCtx {
+    /// A copy of this context whose memory tracker is limited to `bytes` (and reports to the query tracker).
+    pub fn with_budget(&self, bytes: usize) -> Arc<ExecCtx> {
+        Arc::new(ExecCtx { view: self.view.clone(), mem: self.mem.child(bytes), spill: self.spill.clone(), batch_size: self.batch_size, prof: self.prof.clone(), deadline: self.deadline })
+    }
+
     pub fn check_deadline(&self) -> Result<()> {
         match self.deadline {
             Some(d) if Instant::now() >= d => Err(Error::Resource("statement timeout exceeded".into())),
@@ -234,16 +256,27 @@ pub fn build(plan: &PhysicalPlan, ctx: &Arc<ExecCtx>) -> Result<BoxOp> {
         }
     }
     let mut id = 0;
-    build_node(plan, ctx, &mut id)
+    // The query limit is divided evenly among the buffering operators so that operators which
+    // run at the same time cannot starve one another of memory.
+    let unit = (ctx.mem.limit() / total_weight(plan).max(1)).max(MIN_OP_BUDGET);
+    build_node(plan, ctx, unit, &mut id)
 }
 
-fn build_node(plan: &PhysicalPlan, ctx: &Arc<ExecCtx>, id: &mut usize) -> Result<BoxOp> {
+fn build_node(plan: &PhysicalPlan, qctx: &Arc<ExecCtx>, unit: usize, id: &mut usize) -> Result<BoxOp> {
     let my = *id;
     *id += 1;
     let mut kids: Vec<BoxOp> = Vec::new();
     for c in plan.children() {
-        kids.push(build_node(c, ctx, id)?);
+        kids.push(build_node(c, qctx, unit, id)?);
     }
+    let w = weight(plan);
+    let owned;
+    let ctx: &Arc<ExecCtx> = if w == 0 || unit.saturating_mul(w) >= qctx.mem.limit() {
+        qctx
+    } else {
+        owned = qctx.with_budget(unit * w);
+        &owned
+    };
     let mut kids = kids.into_iter();
     let mut child = || kids.next().expect("plan node has fewer children than its operator expects");
     let ncols = plan.schema.len();

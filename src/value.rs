@@ -129,7 +129,8 @@ impl Value {
             (_, Null) => Ordering::Greater,
             (Bool(a), Bool(b)) => a.cmp(b),
             (Int(a), Int(b)) => a.cmp(b),
-            (Real(a), Real(b)) => a.total_cmp(b),
+            // -0.0 equals 0.0 (as in SQLite and IEEE comparison); non-finite values never occur in stored data.
+            (Real(a), Real(b)) => a.partial_cmp(b).unwrap_or_else(|| a.total_cmp(b)),
             (Int(a), Real(b)) => cmp_int_real(*a, *b),
             (Real(a), Int(b)) => cmp_int_real(*b, *a).reverse(),
             (Text(a), Text(b)) => a.as_bytes().cmp(b.as_bytes()),
@@ -364,7 +365,8 @@ pub fn encode_key_value(v: &Value, out: &mut Vec<u8>) {
         }
         Value::Real(r) => {
             out.push(0x03);
-            let bits = r.to_bits();
+            // Normalise negative zero so equal values have equal keys.
+            let bits = if *r == 0.0 { 0.0f64.to_bits() } else { r.to_bits() };
             let k = if bits >> 63 == 1 { !bits } else { bits ^ (1 << 63) };
             out.extend_from_slice(&k.to_be_bytes());
         }

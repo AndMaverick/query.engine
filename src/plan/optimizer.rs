@@ -444,7 +444,9 @@ fn strict_null(e: &Expr, side: &BTreeSet<usize>) -> bool {
         Expr::Column(i) => side.contains(i),
         Expr::Binary { op, left, right } if op.is_comparison() || matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Concat) => strict_null(left, side) || strict_null(right, side),
         Expr::Neg(x) | Expr::Cast { expr: x, .. } => strict_null(x, side),
-        Expr::Func { func, args } if !matches!(func, ScalarFn::Coalesce) => args.iter().any(|a| strict_null(a, side)),
+        // Only functions that return NULL for any NULL argument are strict; COALESCE, NULLIF and the
+        // multi-argument MIN/MAX are not (NULLIF(x, NULL) is x).
+        Expr::Func { func, args } if !matches!(func, ScalarFn::Coalesce | ScalarFn::NullIf | ScalarFn::Least | ScalarFn::Greatest) => args.iter().any(|a| strict_null(a, side)),
         _ => false,
     }
 }
