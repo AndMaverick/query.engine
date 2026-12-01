@@ -293,19 +293,22 @@ fn concurrent_ddl_and_queries_stay_consistent() {
         run(&mut c, "CREATE TABLE base (id INTEGER PRIMARY KEY, v INTEGER); INSERT INTO base VALUES (1,1),(2,2),(3,3);");
     }
     let stop = Arc::new(AtomicBool::new(false));
+    let seen = Arc::new(AtomicU64::new(0));
     let reader = {
-        let (db, stop) = (db.clone(), stop.clone());
+        let (db, stop, seen) = (db.clone(), stop.clone(), seen.clone());
         thread::spawn(move || {
             let mut c = db.connect();
-            let mut n = 0u64;
             while !stop.load(Ordering::Relaxed) {
                 // base always exists and is always whole; scratch tables come and go.
                 assert_eq!(c.query("SELECT sum(v) FROM base").unwrap()[0][0], Value::Int(6));
-                n += 1;
+                seen.fetch_add(1, Ordering::Relaxed);
             }
-            n
         })
     };
+    // Make sure the reader is running before and after the DDL storm.
+    while seen.load(Ordering::Relaxed) == 0 {
+        thread::sleep(Duration::from_millis(1));
+    }
     let mut c = db.connect();
     for i in 0..40 {
         run(&mut c, &format!("CREATE TABLE s{i} (a INTEGER, b TEXT); CREATE INDEX s{i}_a ON s{i} (a); INSERT INTO s{i} VALUES (1,'a'),(2,'b');"));
@@ -313,8 +316,12 @@ fn concurrent_ddl_and_queries_stay_consistent() {
             run(&mut c, &format!("DROP TABLE s{}", i - 3));
         }
     }
+    let before = seen.load(Ordering::Relaxed);
+    while seen.load(Ordering::Relaxed) == before {
+        thread::sleep(Duration::from_millis(1));
+    }
     stop.store(true, Ordering::Relaxed);
-    assert!(reader.join().unwrap() > 0);
+    reader.join().unwrap();
     assert_eq!(q(&mut c, "PRAGMA integrity_check"), rows(&[&["ok"]]));
 }
 

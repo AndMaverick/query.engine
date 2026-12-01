@@ -809,7 +809,10 @@ impl Connection {
                 let sp = tx.savepoint();
                 let saved = cat.clone();
                 match f(tx, cat) {
-                    Ok(v) => Ok(v),
+                    Ok(v) => {
+                        tx.release_savepoint(sp);
+                        Ok(v)
+                    }
                     Err(e) => {
                         tx.rollback_to(sp);
                         *cat = saved;

@@ -191,7 +191,7 @@ fn index_bench(env: &Env, db: &Arc<Database>) -> Vec<Json> {
     let mut rng = Xor(777);
     let ids: Vec<i64> = (0..probes).map(|_| 1 + (rng.next() % env.rows as u64) as i64).collect();
     let ks: Vec<i64> = (0..probes).map(|_| (rng.next() % env.dim as u64) as i64).collect();
-    let mut point = |name: &str, sql: &str, keys: &[i64], c: &mut Connection| {
+    let point = |name: &str, sql: &str, keys: &[i64], c: &mut Connection| {
         let p = c.prepare(sql).unwrap();
         let mut lat = Vec::with_capacity(keys.len());
         let t = Instant::now();

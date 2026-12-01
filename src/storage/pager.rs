@@ -488,7 +488,7 @@ impl Pager {
         drop(g);
         let snap = self.writer_snapshot();
         let header = snap.header;
-        Ok(WriteTx { snap, pager: self.clone(), inner: Mutex::new(TxInner { pages: HashMap::new(), header }), released: AtomicBool::new(false) })
+        Ok(WriteTx { snap, pager: self.clone(), inner: Mutex::new(TxInner { pages: HashMap::new(), header, undo: Vec::new(), undo_seen: std::collections::HashSet::new(), sp_gen: 0, sp_active: false }), released: AtomicBool::new(false) })
     }
 
     fn release_gate(&self) {
@@ -669,6 +669,12 @@ impl Drop for Snapshot {
 struct TxInner {
     pages: HashMap<PageId, Arc<Page>>,
     header: DbHeader,
+    /// Undo log of the active savepoint: the first image of each page changed since it was
+    /// taken (`None` when the page was not yet part of the transaction).
+    undo: Vec<(PageId, Option<Arc<Page>>)>,
+    undo_seen: std::collections::HashSet<PageId>,
+    sp_gen: u64,
+    sp_active: bool,
 }
 
 /// The single write transaction. Pages are buffered privately until `commit`.
@@ -681,7 +687,7 @@ pub struct WriteTx {
 
 /// Opaque statement-level savepoint.
 pub struct Savepoint {
-    pages: HashMap<PageId, Arc<Page>>,
+    id: u64,
     header: DbHeader,
 }
 
@@ -706,6 +712,10 @@ impl WriteTx {
         let mut g = self.inner.lock().unwrap();
         if g.pages.len() >= self.pager.opts.max_dirty_pages && !g.pages.contains_key(&id) {
             return Err(Error::Resource(format!("transaction modifies more than {} pages; commit in smaller batches", self.pager.opts.max_dirty_pages)));
+        }
+        if g.sp_active && g.undo_seen.insert(id) {
+            let old = g.pages.get(&id).cloned();
+            g.undo.push((id, old));
         }
         g.pages.insert(id, Arc::new(page));
         Ok(())
@@ -750,15 +760,54 @@ impl WriteTx {
         Ok(())
     }
 
+    /// Start tracking changes so they can be undone with [`WriteTx::rollback_to`]. Costs
+    /// O(1) now and one saved page reference per page changed afterwards (not a copy of the
+    /// transaction). Only one savepoint is active at a time: taking a new one, or calling
+    /// [`WriteTx::release_savepoint`], invalidates the previous one.
     pub fn savepoint(&self) -> Savepoint {
-        let g = self.inner.lock().unwrap();
-        Savepoint { pages: g.pages.clone(), header: g.header }
+        let mut g = self.inner.lock().unwrap();
+        g.undo.clear();
+        g.undo_seen.clear();
+        g.sp_gen += 1;
+        g.sp_active = true;
+        Savepoint { id: g.sp_gen, header: g.header }
     }
 
-    pub fn rollback_to(&self, sp: Savepoint) {
+    /// Number of page images the active savepoint has saved so far (diagnostics and tests).
+    pub fn savepoint_saved_pages(&self) -> usize {
+        self.inner.lock().unwrap().undo.len()
+    }
+
+    /// Undo everything since `sp`. Returns false (and changes nothing) when `sp` is no longer the active savepoint.
+    pub fn rollback_to(&self, sp: Savepoint) -> bool {
         let mut g = self.inner.lock().unwrap();
-        g.pages = sp.pages;
+        if !g.sp_active || g.sp_gen != sp.id {
+            return false;
+        }
+        while let Some((id, old)) = g.undo.pop() {
+            match old {
+                Some(p) => {
+                    g.pages.insert(id, p);
+                }
+                None => {
+                    g.pages.remove(&id);
+                }
+            }
+        }
+        g.undo_seen.clear();
         g.header = sp.header;
+        g.sp_active = false;
+        true
+    }
+
+    /// Stop tracking: the changes since `sp` are kept.
+    pub fn release_savepoint(&self, sp: Savepoint) {
+        let mut g = self.inner.lock().unwrap();
+        if g.sp_active && g.sp_gen == sp.id {
+            g.undo.clear();
+            g.undo_seen.clear();
+            g.sp_active = false;
+        }
     }
 
     /// Make all changes durable and visible to new snapshots.
