@@ -530,6 +530,18 @@ impl Connection {
         Ok(out)
     }
 
+    /// Execute a `;` separated script, handing each statement's output to `f` before the next
+    /// statement runs. Stops at the first error from a statement or from `f`.
+    pub fn script_with(&mut self, sql: &str, mut f: impl FnMut(Output) -> Result<()>) -> Result<()> {
+        let stmts = parse_script(sql)?;
+        for s in &stmts {
+            self.db.queries.fetch_add(1, Ordering::Relaxed);
+            let out = self.exec_stmt(s, None)?;
+            f(out)?;
+        }
+        Ok(())
+    }
+
     /// Execute a statement and collect all of its rows.
     pub fn query(&mut self, sql: &str) -> Result<Vec<Row>> {
         self.execute(sql)?.rows()

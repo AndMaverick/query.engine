@@ -6,3 +6,6 @@ pub mod batch;
 pub mod plan;
 pub mod exec;
 pub mod db;
+pub mod wire;
+pub mod server;
+pub mod client;

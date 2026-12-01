@@ -15,6 +15,10 @@ path = "src/lib.rs"
 name = "qe"
 path = "src/bin/qe.rs"
 
+[[bin]]
+name = "qe-server"
+path = "src/bin/qe-server.rs"
+
 [dependencies]
 crc32fast = "1.5"
 serde_json = "1.0"
