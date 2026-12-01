@@ -262,7 +262,7 @@ pub fn get(view: &dyn PageRead, root: PageId, key: &[u8]) -> Result<Option<Vec<u
 }
 
 /// True when any key starts with `prefix`.
-pub fn has_prefix(view: Arc<dyn PageRead>, root: PageId, prefix: &[u8]) -> Result<bool> {
+pub fn has_prefix<'a>(view: impl Into<View<'a>>, root: PageId, prefix: &[u8]) -> Result<bool> {
     let mut c = seek(view, root, Some((prefix.to_vec(), true)), None)?;
     Ok(match c.next_key()? {
         Some(k) => k.starts_with(prefix),
@@ -454,8 +454,38 @@ pub fn free_tree(tx: &WriteTx, root: PageId) -> Result<()> {
 
 // -------------------------------------------------------------------- cursor
 
-pub struct Cursor {
-    view: Arc<dyn PageRead>,
+/// A borrowed or shared page source.
+pub enum View<'a> {
+    Borrowed(&'a dyn PageRead),
+    Shared(Arc<dyn PageRead>),
+}
+
+impl View<'_> {
+    fn get(&self) -> &dyn PageRead {
+        match self {
+            View::Borrowed(v) => *v,
+            View::Shared(a) => &**a,
+        }
+    }
+}
+impl<'a, T: PageRead> From<&'a T> for View<'a> {
+    fn from(v: &'a T) -> Self {
+        View::Borrowed(v)
+    }
+}
+impl<'a> From<&'a dyn PageRead> for View<'a> {
+    fn from(v: &'a dyn PageRead) -> Self {
+        View::Borrowed(v)
+    }
+}
+impl From<Arc<dyn PageRead>> for View<'static> {
+    fn from(v: Arc<dyn PageRead>) -> Self {
+        View::Shared(v)
+    }
+}
+
+pub struct Cursor<'a> {
+    view: View<'a>,
     page: Arc<Page>,
     idx: usize,
     hi: Option<(Vec<u8>, bool)>,
@@ -463,10 +493,11 @@ pub struct Cursor {
 }
 
 /// Position a cursor at the first key >= (or >) `lo`. `hi` is (key, inclusive).
-pub fn seek(view: Arc<dyn PageRead>, root: PageId, lo: Option<(Vec<u8>, bool)>, hi: Option<(Vec<u8>, bool)>) -> Result<Cursor> {
+pub fn seek<'a>(view: impl Into<View<'a>>, root: PageId, lo: Option<(Vec<u8>, bool)>, hi: Option<(Vec<u8>, bool)>) -> Result<Cursor<'a>> {
+    let view: View<'a> = view.into();
     let mut id = root;
     loop {
-        let p = view.read_page(id)?;
+        let p = view.get().read_page(id)?;
         check_page_kind(&p, id)?;
         if p.kind() == T_LEAF {
             let idx = match &lo {
@@ -491,7 +522,7 @@ pub fn seek(view: Arc<dyn PageRead>, root: PageId, lo: Option<(Vec<u8>, bool)>, 
     }
 }
 
-impl Cursor {
+impl Cursor<'_> {
     fn advance_to_cell(&mut self) -> Result<bool> {
         loop {
             if self.done {
@@ -503,7 +534,7 @@ impl Cursor {
                     self.done = true;
                     return Ok(false);
                 }
-                let p = self.view.read_page(next)?;
+                let p = self.view.get().read_page(next)?;
                 if p.kind() != T_LEAF {
                     return Err(Error::corrupt(format!("leaf chain points to non-leaf page {next}")));
                 }
@@ -537,7 +568,7 @@ impl Cursor {
             return Ok(None);
         }
         let (k, fl, v) = leaf_parts(&self.page, self.idx);
-        let out = (k.to_vec(), resolve_value(&*self.view, fl, v)?);
+        let out = (k.to_vec(), resolve_value(self.view.get(), fl, v)?);
         self.idx += 1;
         Ok(Some(out))
     }
