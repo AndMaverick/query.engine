@@ -10,6 +10,9 @@ use crate::error::{Error, Result};
 use crate::value::{DataType, Value};
 
 const MAX_DEPTH: usize = 128;
+/// Upper bound on the depth of an expression tree built by left associative operator chains.
+/// The tree is walked recursively by the planner, evaluator and destructor, so it must be bounded.
+const MAX_CHAIN: usize = 1000;
 
 const RESERVED: &[&str] = &[
     "SELECT", "FROM", "WHERE", "GROUP", "BY", "HAVING", "ORDER", "LIMIT", "OFFSET", "UNION", "INTERSECT", "EXCEPT", "JOIN", "INNER", "LEFT",
@@ -25,6 +28,8 @@ pub struct Parser {
     max_param: usize,
     explicit_params: bool,
     depth: usize,
+    /// Operator nodes on the current path from the root of the expression being parsed.
+    chain: usize,
 }
 
 /// Parse a script of one or more `;` separated statements.
@@ -61,7 +66,7 @@ pub fn parse_statement(sql: &str) -> Result<(Statement, usize)> {
 
 impl Parser {
     fn new(sql: &str) -> Result<Parser> {
-        Ok(Parser { toks: lex(sql)?, pos: 0, next_param: 0, max_param: 0, explicit_params: false, depth: 0 })
+        Ok(Parser { toks: lex(sql)?, pos: 0, next_param: 0, max_param: 0, explicit_params: false, depth: 0, chain: 0 })
     }
     fn cur(&self) -> &Token {
         &self.toks[self.pos]
@@ -130,6 +135,18 @@ impl Parser {
     }
     fn leave(&mut self) {
         self.depth -= 1;
+    }
+    /// Account for one more operator node in a left associative chain.
+    fn node(&mut self) -> Result<()> {
+        self.node_weighted(1)
+    }
+    /// Relational nodes (joins, set operations) cost more stack per level than operators.
+    fn node_weighted(&mut self, w: usize) -> Result<()> {
+        self.chain += w;
+        if self.chain > MAX_CHAIN {
+            return self.err("expression has too many chained operators");
+        }
+        Ok(())
     }
 
     fn ident(&mut self) -> Result<String> {
@@ -482,6 +499,7 @@ impl Parser {
                 }
             }
         }
+        let base = self.chain;
         let mut body = self.set_operand()?;
         loop {
             let op = if self.accept_kw("UNION") {
@@ -497,9 +515,11 @@ impl Parser {
             if !all {
                 self.accept_kw("DISTINCT");
             }
+            self.node_weighted(4)?;
             let right = self.set_operand()?;
             body = SetExpr::SetOp { op, all, left: Box::new(body), right: Box::new(right) };
         }
+        self.chain = base;
         let mut order_by = vec![];
         if self.accept_kw("ORDER") {
             self.expect_kw("BY")?;
@@ -629,9 +649,12 @@ impl Parser {
     }
 
     fn from_clause(&mut self) -> Result<FromItem> {
+        let base = self.chain;
         let mut left = self.table_factor()?;
         loop {
+            self.node_weighted(0)?;
             if self.accept_sym(",") {
+                self.node_weighted(4)?;
                 let right = self.table_factor()?;
                 left = FromItem::Join { left: Box::new(left), right: Box::new(right), kind: JoinKind::Cross, constraint: JoinConstraint::None };
                 continue;
@@ -658,6 +681,7 @@ impl Parser {
                 break;
             };
             self.expect_kw("JOIN")?;
+            self.node_weighted(4)?;
             let right = self.table_factor()?;
             let constraint = if self.accept_kw("ON") {
                 JoinConstraint::On(self.expr()?)
@@ -671,6 +695,7 @@ impl Parser {
             }
             left = FromItem::Join { left: Box::new(left), right: Box::new(right), kind, constraint };
         }
+        self.chain = base;
         Ok(left)
     }
 
@@ -696,27 +721,35 @@ impl Parser {
     // --------------------------------------------------------------- expressions
 
     pub fn expr(&mut self) -> Result<Expr> {
+        let base = self.chain;
         self.enter()?;
         let r = self.or_expr();
         self.leave();
+        self.chain = base;
         r
     }
 
     fn or_expr(&mut self) -> Result<Expr> {
+        let base = self.chain;
         let mut l = self.and_expr()?;
         while self.accept_kw("OR") {
             let r = self.and_expr()?;
+            self.node()?;
             l = Expr::Binary { op: BinOp::Or, left: Box::new(l), right: Box::new(r) };
         }
+        self.chain = base;
         Ok(l)
     }
 
     fn and_expr(&mut self) -> Result<Expr> {
+        let base = self.chain;
         let mut l = self.not_expr()?;
         while self.accept_kw("AND") {
             let r = self.not_expr()?;
+            self.node()?;
             l = Expr::Binary { op: BinOp::And, left: Box::new(l), right: Box::new(r) };
         }
+        self.chain = base;
         Ok(l)
     }
 
@@ -736,26 +769,31 @@ impl Parser {
     }
 
     fn equality(&mut self) -> Result<Expr> {
+        let base = self.chain;
         let mut l = self.relational()?;
         loop {
             if self.peek_sym("=") || self.peek_sym("<>") {
                 let op = if self.peek_sym("=") { BinOp::Eq } else { BinOp::Ne };
                 self.bump();
                 let r = self.relational()?;
+                self.node()?;
                 l = Expr::Binary { op, left: Box::new(l), right: Box::new(r) };
             } else if self.accept_kw("IS") {
                 let neg = self.accept_kw("NOT");
                 if self.accept_kw("NULL") {
+                    self.node()?;
                     l = Expr::IsNull { expr: Box::new(l), negated: neg };
                 } else if self.accept_kw("DISTINCT") {
                     self.expect_kw("FROM")?;
                     let r = self.relational()?;
                     // a IS DISTINCT FROM b  ==  NOT (a IS NOT DISTINCT FROM b)
                     let eq = Expr::Binary { op: BinOp::NullSafeEq, left: Box::new(l), right: Box::new(r) };
+                    self.node()?;
                     l = if neg { eq } else { Expr::Unary { op: UnOp::Not, expr: Box::new(eq) } };
                 } else {
                     let r = self.relational()?;
                     let eq = Expr::Binary { op: BinOp::NullSafeEq, left: Box::new(l), right: Box::new(r) };
+                    self.node()?;
                     l = if neg { Expr::Unary { op: UnOp::Not, expr: Box::new(eq) } } else { eq };
                 }
             } else {
@@ -767,18 +805,21 @@ impl Parser {
                     let low = self.relational()?;
                     self.expect_kw("AND")?;
                     let high = self.relational()?;
+                    self.node()?;
                     l = Expr::Between { expr: Box::new(l), low: Box::new(low), high: Box::new(high), negated: neg };
                 } else if self.accept_kw("LIKE") {
                     let pattern = self.relational()?;
                     if self.peek_kw("ESCAPE") {
                         return Err(Error::unsupported("LIKE ... ESCAPE"));
                     }
+                    self.node()?;
                     l = Expr::Like { expr: Box::new(l), pattern: Box::new(pattern), negated: neg };
                 } else if self.accept_kw("IN") {
                     self.expect_sym("(")?;
                     if self.peek_kw("SELECT") || self.peek_kw("WITH") || self.peek_kw("VALUES") {
                         let q = self.query()?;
                         self.expect_sym(")")?;
+                        self.node()?;
                         l = Expr::InSubquery { expr: Box::new(l), query: Box::new(q), negated: neg };
                     } else {
                         let mut list = vec![];
@@ -789,6 +830,7 @@ impl Parser {
                             }
                         }
                         self.expect_sym(")")?;
+                        self.node()?;
                         l = Expr::InList { expr: Box::new(l), list, negated: neg };
                     }
                 } else {
@@ -796,10 +838,12 @@ impl Parser {
                 }
             }
         }
+        self.chain = base;
         Ok(l)
     }
 
     fn relational(&mut self) -> Result<Expr> {
+        let base = self.chain;
         let mut l = self.additive()?;
         loop {
             let op = match &self.cur().tok {
@@ -811,12 +855,15 @@ impl Parser {
             };
             self.bump();
             let r = self.additive()?;
+            self.node()?;
             l = Expr::Binary { op, left: Box::new(l), right: Box::new(r) };
         }
+        self.chain = base;
         Ok(l)
     }
 
     fn additive(&mut self) -> Result<Expr> {
+        let base = self.chain;
         let mut l = self.multiplicative()?;
         loop {
             let op = match &self.cur().tok {
@@ -826,12 +873,15 @@ impl Parser {
             };
             self.bump();
             let r = self.multiplicative()?;
+            self.node()?;
             l = Expr::Binary { op, left: Box::new(l), right: Box::new(r) };
         }
+        self.chain = base;
         Ok(l)
     }
 
     fn multiplicative(&mut self) -> Result<Expr> {
+        let base = self.chain;
         let mut l = self.concat()?;
         loop {
             let op = match &self.cur().tok {
@@ -842,17 +892,22 @@ impl Parser {
             };
             self.bump();
             let r = self.concat()?;
+            self.node()?;
             l = Expr::Binary { op, left: Box::new(l), right: Box::new(r) };
         }
+        self.chain = base;
         Ok(l)
     }
 
     fn concat(&mut self) -> Result<Expr> {
+        let base = self.chain;
         let mut l = self.unary()?;
         while self.accept_sym("||") {
             let r = self.unary()?;
+            self.node()?;
             l = Expr::Binary { op: BinOp::Concat, left: Box::new(l), right: Box::new(r) };
         }
+        self.chain = base;
         Ok(l)
     }
 
