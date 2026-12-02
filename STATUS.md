@@ -14,7 +14,7 @@ Round IV closeout complete, independent review (docs/REVIEW.md) plus a final acc
 
 ## Independent review (docs/REVIEW.md)
 Found and fixed, each with a regression test seen failing first: torn final commit with out of order write back made the database unopenable (medium); COMMIT with an open result set destroyed the transaction (medium); server memory ceiling bypass inside one script request (medium); unauthenticated connections held slots for 600 s with a 16 MiB line limit (medium); measure.sh absolute output dir and quick run overwriting latest.json (low); failed auto checkpoint reported as failed COMMIT (low); two documentation figures (low). No wrong query result found. No open confirmed defects.
-Not reviewed (usage limit): executors and cost model not read line by line (coverage has since been remeasured); benchmark reproducibility comparison not evaluated. cargo audit, Docker and CI remain unexecuted.
+Final acceptance review read exec/agg.rs, exec/join.rs, exec/window.rs, exec/sort.rs and plan/cost.rs in full (one low defect fixed, R5-1); still not read: most of plan/planner.rs, optimizer.rs, binder.rs, eval.rs, exec/mod.rs, memory.rs, scan.rs, misc.rs (details in docs/REVIEW.md). Coverage was remeasured at 4fbe988 (not after R5-1). The benchmark rerun was made under contention and is not a reproducibility comparison. cargo audit, Docker and CI remain unexecuted.
 
 ## Defects fixed (CHANGELOG.md has the full history)
 Round IV: none new in the engine. Clippy warnings fixed (no behaviour change); rust-version corrected 1.85 to 1.89; measure.sh swallowing failures fixed. Round III: catalog cache keyed by a counter that checkpoints restart (lost index definition, duplicate automatic row ids), savepoint cost proportional to transaction size.
