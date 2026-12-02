@@ -13,6 +13,7 @@ jobs:
       - run: cargo build --release --locked --all-targets
       - run: cargo test --locked -j2
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: python3 tools/check_links.py
   audit:
     runs-on: ubuntu-latest
     steps:
