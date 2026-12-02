@@ -26,3 +26,109 @@ with each run and other processes can still disturb it. Differences of a few ten
 are noise. The disk is a virtual block device, so fsync cost does not represent physical
 disks. Do not extrapolate to larger data or other hardware.
 
+## Run recorded in this repository
+Commit: the one named in `bench/results/measurement-20261202T043938Z.txt` (code unchanged since
+the Clippy commit except tests, documents and tools). Environment as recorded by `tools/measure.sh`:
+
+```
+== query.engine measurement 20261202T043938Z
+commit:   1cba5c5
+rustc:    rustc 1.97.0 (2d8144b78 2026-07-07)
+cargo:    cargo 1.97.0 (c980f4866 2026-06-30)
+kernel:   Linux 6.18.44-fc-v1098 x86_64
+cpu:      Intel(R) Xeon(R) Processor @ 2.10GHz
+cpus:     2
+memory:   7.8 GiB
+bench fs: ext4 /dev/vda
+load average at start (1, 5, 15 min): 1.30 3.21 3.06
+```
+The load average was 1.30 (1 minute) when the run started, but 3.21 and 3.06 over 5 and 15
+minutes: other builders had been using the same two CPUs until minutes before. Treat the figures as
+a single run on a lightly loaded shared machine. Raw output (also `bench/results/latest.json`):
+
+```
+query.engine benchmark: 500000 fact rows, 10000 dimension rows, dir /tmp, load average at start 1.35 2.99 2.99
+bulk load                                          9419 ms         53084 rows/s (one transaction, prepared insert, fsync on commit)
+CREATE INDEX on facts(k)                            958 ms        522123 rows/s
+database file 75.8 MiB, WAL 0.0 MiB
+
+-- queries
+scan: count(*)                               median      79.54 ms  min      75.52 ms  out        1 rows  peak        176 B  spilled          0 B       6286012 input rows/s
+scan+filter+agg: sum(v) WHERE g < 100        median      85.49 ms  min      84.51 ms  out        1 rows  peak        232 B  spilled          0 B       5848384 input rows/s
+scan: LIKE on text                           median     180.45 ms  min     173.24 ms  out        1 rows  peak        176 B  spilled          0 B       2770878 input rows/s
+group by g (1000 groups)                     median     126.96 ms  min     126.42 ms  out     1000 rows  peak     368000 B  spilled          0 B       3938138 input rows/s
+group by k (dim cardinality)                 median     142.00 ms  min     131.23 ms  out    10000 rows  peak    2560000 B  spilled          0 B       3521016 input rows/s
+distinct g,k                                 median     357.70 ms  min     342.80 ms  out   487793 rows  peak   81949224 B  spilled          0 B       1397824 input rows/s
+top-N: ORDER BY v DESC LIMIT 100             median     167.18 ms  min     161.60 ms  out      100 rows  peak          0 B  spilled          0 B       2990817 input rows/s
+sort: ORDER BY s (full, default memory)      median     610.04 ms  min     550.59 ms  out   500000 rows  peak   68499968 B  spilled          0 B        819613 input rows/s
+window: row_number() over (partition by g)   median     541.13 ms  min     503.43 ms  out   500000 rows  peak   60085392 B  spilled          0 B        923995 input rows/s
+union (distinct)                             median     240.32 ms  min     204.95 ms  out     1000 rows  peak     256000 B  spilled          0 B       2080596 input rows/s
+join facts x dims, hash: group by region     median     194.52 ms  min     188.45 ms  out       20 rows  peak    1285120 B  spilled          0 B       2621806 input rows/s
+join facts x dims, merge: group by region    median     517.16 ms  min     480.11 ms  out       20 rows  peak   48971024 B  spilled          0 B        986149 input rows/s
+join facts x dims, auto (optimizer choice): group by region median     221.82 ms  min     210.54 ms  out       20 rows  peak    1285120 B  spilled          0 B       2299137 input rows/s
+join, nested loop (2000 facts x dims)        median     915.91 ms  min     880.99 ms  out       20 rows  peak      52000 B  spilled          0 B         13102 input rows/s
+join, 3 way with filter                      median     223.91 ms  min     219.69 ms  out       20 rows  peak    6312200 B  spilled          0 B       4465998 input rows/s
+spill: ORDER BY s under 8mb                  median     564.84 ms  min     542.69 ms  out   500000 rows  peak    8388546 B  spilled   26991714 B        885209 input rows/s
+spill: group by id under 8mb                 median     389.87 ms  min     328.76 ms  out   500000 rows  peak    8388608 B  spilled    8877408 B       1282485 input rows/s
+spill: self hash join under 8mb              median     610.06 ms  min     508.09 ms  out        1 rows  peak    4194304 B  spilled   13483492 B       1639191 input rows/s
+
+-- indexes
+point lookup by primary key (rowid)                6758 lookups/s  p50    131.2 us  p99    337.9 us  (20000 rows)
+point lookup by secondary index (k)                4131 lookups/s  p50    229.0 us  p99    451.0 us  (2000 rows)
+same k lookup, indexes disabled (full scan)          11 lookups/s  p50  87665.9 us  p99 118274.8 us  (10 rows)
+range scan, index on id: 1% of rows          median       1.43 ms  min       1.40 ms  out        1 rows  peak        232 B  spilled          0 B       3508220 input rows/s
+range scan via secondary index: k < 100      median       8.30 ms  min       7.89 ms  out        1 rows  peak        232 B  spilled          0 B             0 input rows/s
+same range, indexes disabled                 median      86.39 ms  min      85.89 ms  out        1 rows  peak        232 B  spilled          0 B       5787484 input rows/s
+
+-- network
+network: point lookup round trip                   4710 req/s  p50    199.5 us  p99    396.3 us (loopback, 1 client, point lookup)
+network: 4 concurrent clients                     12040 req/s  (4 clients x 2500, server threads and clients share the same CPUs)
+network: 50000 row result                            90 ms for 50000 rows (557120 rows/s over JSON)
+clean reopen                                       0.94 ms (checkpointed database, 500000 rows)
+integrity_check, full database                    694.5 ms (0 problems)
+
+-- transactions
+autocommit insert, fsync on                        3291 commits/s  (1000 autocommit inserts, 0.30 ms each)
+batched insert 1000/txn, fsync on                 64771 rows/s  (20 txns of 1000 rows, 15.44 ms per txn)
+concurrent autocommit writers x1, fsync on         2809 commits/s  (1 writer threads, 250 commits)
+concurrent autocommit writers x2, fsync on         3185 commits/s  (2 writer threads, 500 commits)
+concurrent autocommit writers x4, fsync on         3716 commits/s  (4 writer threads, 1000 commits)
+autocommit insert, fsync off                      37493 commits/s  (20000 autocommit inserts, 0.03 ms each)
+batched insert 1000/txn, fsync off                64966 rows/s  (100 txns of 1000 rows, 15.39 ms per txn)
+concurrent autocommit writers x1, fsync off       32440 commits/s  (1 writer threads, 4000 commits)
+concurrent autocommit writers x2, fsync off       20463 commits/s  (2 writer threads, 8000 commits)
+concurrent autocommit writers x4, fsync off       20919 commits/s  (4 writer threads, 16000 commits)
+mixed: 1 writer + 2 readers (fsync off)      writer    23357 commits/s while 2 reader threads ran       47 full-table counts/s
+
+-- recovery
+recovery after abort, 100 commits            WAL     4.1 MiB  recovery (open)     13.6 ms  count     2.7 ms  integrity_check      0.7 ms  rows 10000
+recovery after abort, 1000 commits           WAL    40.6 MiB  recovery (open)    108.5 ms  count    28.7 ms  integrity_check      9.0 ms  rows 100000
+recovery after abort, 5000 commits           WAL   203.3 MiB  recovery (open)    489.2 ms  count   132.4 ms  integrity_check    224.2 ms  rows 500000
+
+process peak resident set 271.9 MiB, load average at end 1.35 2.62 2.86, total wall time 75.2 s
+```
+
+## Reading the results
+- Scan and aggregate throughput is 2 to 6 million input rows per second per core (single
+  threaded execution). The optimizer chose the hash join for facts x dims; the merge join costs
+  about 2.7 times as much on this data because it must sort the large side, and the chosen plan
+  ("auto") was within noise of the forced hash join.
+- Sorting 500,000 rows takes about 0.6 s in memory and the same under an 8 MB budget (27 MB
+  spilled), because the spilled runs are merged sequentially. Group by with 500,000 groups and a
+  self hash join under 8 MB also complete, with 9 MB and 13 MB spilled.
+- An index turns a 87 ms full scan lookup into about 0.23 ms; point lookup by primary key is
+  about 6,800 per second on one thread including statement overhead.
+- Commits: with fsync about 3,300 autocommit commits per second on this virtual disk (0.3 ms
+  per commit); concurrent writers do not scale because writes are serialised (by design). Batching
+  1,000 rows per transaction gives about 65,000 rows per second with or without fsync.
+- Recovery after an abort replays the log at roughly 400 MiB per second of log on this machine
+  (203 MiB in 489 ms); clean reopen of a checkpointed database takes about 1 ms.
+- Network: about 4,700 round trips per second for one client (200 us median), 12,000 requests per
+  second for 4 clients sharing the 2 CPUs with the server, 557,000 rows per second for a large
+  result encoded as JSON.
+- Peak process memory for the whole 500,000 row run was 272 MiB.
+
+## Earlier results
+A 50,000 row run at an earlier checkpoint (commit `10c26e4`) and an aborted 500,000 row run that
+exposed the catalog cache defect and the savepoint cost are described in CHANGELOG.md; their raw
+files were superseded by the run above.

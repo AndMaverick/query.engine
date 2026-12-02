@@ -10,8 +10,9 @@ SQLite differential harness counts the statements it cannot compare.
   and measurements (TESTING.md, BENCHMARKS.md).
 * Tested on Linux x86_64 only. The pager uses Unix file APIs (`pread`/`pwrite`, `flock`), so
   other platforms do not build.
-* Built and tested with Rust 1.97. `rust-version = "1.85"` in `Cargo.toml` is the declared
-  minimum and has not been verified with an older toolchain.
+* Built and tested with Rust 1.97. `rust-version = "1.89"` in `Cargo.toml` is the declared
+  minimum (file locking needs it, as Clippy reported); it has not been verified by building
+  with a 1.89 toolchain.
 * Coverage: line, function and region coverage are measured. Branch coverage is not measured
   (the instrumentation needs a nightly compiler, which was not available).
 * No comparative benchmarks against other database engines have been run, so no claim is made

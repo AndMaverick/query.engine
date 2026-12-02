@@ -20,17 +20,39 @@ spilling, storage engine (checksummed pages, WAL pager, B+tree, catalog, statist
 API, network server with token authentication, Rust and Python clients, `qe` and `qe-server`.
 
 ## 3. Size (tools/loc.py; lines are total and non-blank)
-@LOC@
+```
+application, Rust (src/, excluding unit tests)     14264 total   13431 non-blank    38 files   692 fn  169 types
+application, Python client                           158 total     123 non-blank     1 files    22 fn    3 types
+tests, Rust unit tests inside src/                   315 total     288 non-blank     7 files    27 fn    0 types
+tests, Rust integration tests (tests/)              2399 total    2270 non-blank    14 files   120 fn    3 types
+tests, Python (differential harness, client tests)     967 total     866 non-blank     2 files    51 fn    5 types
+benchmark program (bench/)                           494 total     470 non-blank     1 files    19 fn    2 types
+Rust modules (source files under src/): 38
+test functions: 24 unit, 79 integration, 6 Python client tests
+```
 
 ## 4. Tests and methodology
-@TESTS@
+`cargo test -j1`: 103 Rust tests (24 unit, 79 integration) plus 6 Python client tests that run
+inside the network test, 0 failures. SQLite differential evidence beyond the 2 wrapped tests: seeds
+2000:2120 (24,675 statements), 5000:5600 (123,360 statements) and 3000:3012 at large scale
+(2,233 statements) all gave 0 divergences in Round III; `cargo test` runs seeds 0:12 and one large
+seed. Clippy: no warnings (`cargo clippy --all-targets`). Documentation link check: ok (25 files).
 See docs/TESTING.md for the strategy and known gaps.
 
 ## 5. Coverage
-@COV@
+Measured with `cargo llvm-cov` (LLVM 20 tools) over the whole test suite at the Round IV closeout
+commit (all 103 tests passing under instrumentation): **lines 91.08% (941 of 10549 lines missed), functions 90.51%, regions 88.97%**.
+Per file table: docs/coverage/summary.txt. Branch coverage is not measured: it needs a nightly
+compiler. The CLI interactive prompt, the Docker image and the CI workflow are not exercised.
 
 ## 6. Benchmarks
-@BENCH@
+Full 500,000 row run (`tools/measure.sh`), 2 vCPU Intel Xeon 2.10 GHz virtual machine, 7.7 GB RAM,
+ext4 on a virtual disk, Linux 6, load average 1.30 at start (3.21 over 5 minutes, shared host);
+results are single runs: bulk load 53,000 rows/s in one transaction; scans 2.8 to 6.3 M rows/s;
+hash join of 500,000 x 10,000 rows with aggregation 195 ms; full sort 610 ms (565 ms under an 8 MB
+budget, 27 MB spilled); point lookup by primary key 6,800/s; autocommit commits 3,300/s with fsync;
+batched 65,000 rows/s; recovery of a 203 MiB log in 489 ms; network round trip 200 us median;
+process peak memory 272 MiB. No comparison with other engines.
 Full tables, method and caveats: docs/BENCHMARKS.md.
 
 ## 7. Defects found and corrected
@@ -48,7 +70,10 @@ all fixed or locally allowed with a reason; the MSRV declaration was corrected f
 docs/SECURITY.md has the model. Performed: authentication and replay tests, protocol abuse
 tests, parser fuzzing, corruption and crash tests, constant time proof comparison, dependency
 inventory with licences (NOTICE.md, sbom.cdx.json). Not performed: third party review or
-penetration test, long fuzzing campaigns. Dependency vulnerability audit: @AUDIT@
+penetration test, long fuzzing campaigns. Dependency vulnerability audit: **not run.** `cargo audit` could not be used: the RustSec advisory database is fetched from
+github.com, which returned HTTP 403 from the sandbox proxy (checked with an HTTPS request), and
+the cargo-audit installation was abandoned for that reason. No advisory scan of Cargo.lock has
+been done; run `cargo audit` where the database is reachable (CI job `audit` does this).
 
 ## 9. Dependencies and licences
 Direct runtime: crc32fast, serde_json, sha2, subtle. Development: proptest. 23 crates ship

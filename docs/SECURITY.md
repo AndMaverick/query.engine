@@ -82,10 +82,10 @@ inside the idle timeout.
 
 ## Not performed
 * No third-party penetration test or code review.
-* No dependency vulnerability scan: no advisory database was reachable from the build
-  environment. Run `cargo audit` against `Cargo.lock` before deploying (CI runs it when
-  available).
-* No static analysis beyond the compiler and `cargo clippy` (see TESTING.md for results).
+* No dependency vulnerability scan: `cargo audit` needs the RustSec advisory database from
+  github.com, which returned HTTP 403 through the sandbox proxy, so no scan was done. Run
+  `cargo audit` against `Cargo.lock` where the database is reachable (the CI `audit` job does).
+* No static analysis beyond the compiler and `cargo clippy` (clean, see TESTING.md).
 * No long running fuzzing campaign (the fuzz tests are seeded and bounded).
 * No side channel analysis beyond constant time comparison of the authentication proof.
 

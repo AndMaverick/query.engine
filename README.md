@@ -12,5 +12,5 @@ target/release/qe-server demo.qdb --listen 127.0.0.1:7878 --token-file token
 Python: `import qeclient; db = qeclient.connect("127.0.0.1", 7878, token=open("token").read().strip())` (see clients/python).
 
 ## Documents
-docs/ARCHITECTURE.md, docs/API.md, docs/SECURITY.md, docs/LIMITATIONS.md, docs/OPERATIONS.md, docs/TROUBLESHOOTING.md, docs/DEVELOPMENT.md, docs/adr, STATUS.md (current state and measured results).
+docs/ARCHITECTURE.md, docs/API.md, docs/SECURITY.md, docs/LIMITATIONS.md, docs/OPERATIONS.md, docs/TROUBLESHOOTING.md, docs/DEVELOPMENT.md, docs/adr, docs/TESTING.md, docs/BENCHMARKS.md, docs/DEPLOYMENT.md, CHANGELOG.md, DOSSIER.md (measured size, tests, coverage, benchmarks), STATUS.md (current state).
 Tests: `cargo test -j1`. Benchmarks: `QE_BENCH_QUICK=1 cargo bench --bench qe_bench`.

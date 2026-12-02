@@ -1,7 +1,7 @@
 # Development guide
 
 ## Requirements
-Rust 1.97 (what the project is built and tested with), a C linker, Linux x86_64. For the
+Rust 1.97 (what the project is built and tested with; declared minimum 1.89), a C linker, Linux x86_64. For the
 differential tests and the Python client tests: Python 3 with the standard `sqlite3` module.
 Optional: `cargo-llvm-cov` and LLVM 19 or newer tools for coverage, `cargo-audit` for advisories.
 
@@ -24,8 +24,8 @@ The tests need `python3`; set `QE_SKIP_PYTHON=1` to skip the Python-based tests 
 fail loudly otherwise). See TESTING.md for what each file covers.
 
 ## Benchmarks and measurements
-`tools/measure.sh` records hardware and load, builds, runs the suite counts and the benchmark
-and writes `bench/results/`. `QE_BENCH_QUICK=1 cargo bench --bench qe_bench` is a 50,000 row
+`tools/measure.sh` records hardware and load, runs `cargo test` and the benchmark and writes
+`bench/results/`; it exits non-zero if either fails. `QE_BENCH_QUICK=1 cargo bench --bench qe_bench` is a 50,000 row
 smoke run. BENCHMARKS.md explains every workload.
 
 ## Coverage
