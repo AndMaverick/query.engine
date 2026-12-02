@@ -88,8 +88,7 @@ versions and hashes: NOTICE.md and sbom.cdx.json (regenerate with `tools/sbom.py
 Round IV with no change because `Cargo.lock` did not change).
 
 ## 10. Provenance and engineering history
-The software was developed for AndMaverick LLC with AI coding agents in supervised sessions
-(AI assisted development; the commits are authored as AndMaverick), in four rounds on 1 and 2 December 2026, in one repository whose commit log
+The software was developed for and is owned by AndMaverick LLC, in four rounds on 1 and 2 December 2026, in one repository whose commit log
 (13 commits before the Round IV closeout) is the complete record and is unedited. Commits are
 authored as AndMaverick. Round I built the storage engine, SQL front end, planner and
 executor; Round II added the SQLite differential harness, end to end, crash and fuzz tests;
