@@ -36,16 +36,17 @@ test functions: 24 unit, 79 integration, 6 Python client tests
 tests (24 unit, 88 integration) plus 6 Python client tests that run
 inside the network test, 0 failures. The Round IV review (docs/REVIEW.md) added a `--persist` differential
 mode (SIGKILL, reopen, forced checkpoints; 300 seeds, 0 divergences) and found no wrong query results.
-The size table in section 3 and the coverage in section 5 are from the closeout commit and were NOT
-remeasured after the review. SQLite differential evidence beyond the 2 wrapped tests: seeds
+The size table in section 3 is from the closeout commit and was NOT remeasured after the review or
+after the cross version tests (`tests/legacy_format.rs`, 2 tests, added after the 112 test run). SQLite differential evidence beyond the 2 wrapped tests: seeds
 2000:2120 (24,675 statements), 5000:5600 (123,360 statements) and 3000:3012 at large scale
 (2,233 statements) all gave 0 divergences in Round III; `cargo test` runs seeds 0:12 and one large
 seed. Clippy: no warnings (`cargo clippy --all-targets`). Documentation link check: ok (25 files).
-See docs/TESTING.md for the strategy and known gaps.
+See docs/TESTING.md for the strategy and known gaps. docs/EVOLUTION.md indexes every documented defect with its fixing commit and test, the design changes visible in the commit log, and the open engineering problems.
 
 ## 5. Coverage
-Measured with `cargo llvm-cov` (LLVM 20 tools) over the whole test suite at the Round IV closeout
-commit (all 103 tests passing under instrumentation): **lines 91.08% (941 of 10549 lines missed), functions 90.51%, regions 88.97%**.
+Measured with `cargo llvm-cov -j1` (LLVM 20 tools) over the whole test suite after the Round IV review
+changes, at commit `4fbe988` (all 112 Rust tests passing under instrumentation): **lines 91.87% (861 of 10584 lines missed), functions 90.77%, regions 89.68%**.
+At the closeout commit `6bb56c7` the figures were 91.08%, 90.51% and 88.97%.
 Per file table: docs/coverage/summary.txt. Branch coverage is not measured: it needs a nightly
 compiler. The CLI interactive prompt, the Docker image and the CI workflow are not exercised.
 
@@ -106,7 +107,8 @@ online backup or file format migration; Linux x86_64 only; branch coverage not m
 Dockerfile and CI workflow have never been run.
 
 ## 12. Environment limits of this closeout
-- The independent review ended early (usage limit): coverage, size table and a benchmark reproducibility comparison were not redone; see docs/REVIEW.md, section on items not reached.
+- The independent review ended early (usage limit): the size table and a benchmark reproducibility comparison were not redone; coverage was remeasured afterwards (section 5). The executors, planner and cost model were not read line by line. See docs/REVIEW.md, section on items not reached.
+- Later verification (docs/EVOLUTION.md, section 5): differential runs on new seeds (7000:7100 small, 20,625 statements; 7500:7506 large, 1,106; `--persist` 9000:9020, 4,170) gave 0 divergences; a database and log written by an earlier commit (`481128a`) open and read correctly with the current build (`tests/legacy_format.rs`).
 - No Docker daemon: the image was never built or run.
 - No CI service: the workflow never ran; its commands were run locally except `docker build`.
 - Advisory database unreachable: see section 8.

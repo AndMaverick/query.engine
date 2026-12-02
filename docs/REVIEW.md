@@ -90,6 +90,10 @@ This review stopped early on a usage limit. Not done:
 * Idle server transactions pinning the log, and byte-size result limits, were reviewed in
   code but not load tested.
 
+Follow-up after the review (not part of the independent review): coverage was remeasured at
+`4fbe988` (lines 91.87 percent, functions 90.77, regions 89.68; docs/coverage/summary.txt), and
+extra differential seeds were run with 0 divergences; see docs/EVOLUTION.md, section 5.
+
 ## Unexecuted checks
 * `cargo audit`: advisory database unreachable (HTTP 403 through the sandbox proxy); no
   dependency vulnerability scan was done.

@@ -18,6 +18,7 @@ The engine is checked from five directions. Each test file states its own purpos
 | Robustness | `tests/fuzz.rs` | 12,000 mutated SQL statements and 8,000 random inputs (no panic), pathological shapes (deep nesting, 30,000 term chains, 20,000 way UNION, 5,000 way JOIN, 1 MB literal) |
 | Network | `tests/network.rs`, `clients/python/test_qeclient.py` | Rust client and the real `qe-server` binary: types, parameters, injection strings, error classes, authentication (wrong, missing, skipped, replayed), protocol abuse, limits, per connection transactions, idle transaction timeout, SIGKILL recovery, SIGTERM clean shutdown, Python client |
 | Round IV review | `tests/review_round4.rs` | commit with an open result set keeps the transaction, a failed automatic checkpoint does not fail a durable commit, a stress workload with a checkpoint after almost every commit, a 16 page buffer pool, DDL churn and pinned repeatable readers |
+| Backward compatibility | `tests/legacy_format.rs`, `tests/fixtures/legacy_481128a/` | a database and uncheckpointed log written by the binary of commit `481128a` open under the current build, recover, give the values read from the old binary, accept new writes, DDL and a checkpoint, and reopen |
 | Tooling | `tests/measure_script.rs`, `tests/doc_links.rs` | `tools/measure.sh` exits non-zero when tests or benchmarks fail (also through pipes); documentation references all resolve and the checker catches a broken one |
 
 Principles: expected values are written independently of the engine (by hand, from a model, or

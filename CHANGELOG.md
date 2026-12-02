@@ -5,6 +5,10 @@ deployments and no users. This log records the development history from the comm
 so a reviewer can map each change to a commit. The database file format is version 1 and has not
 changed.
 
+## After the Round IV review (December 2026)
+No engine change. Coverage remeasured; `docs/EVOLUTION.md` added; `tests/legacy_format.rs` and a
+fixture written by commit `481128a` check that an earlier database and log open with the current build.
+
 ## Round IV independent review (December 2026, from `6bb56c7`)
 Full report: docs/REVIEW.md. Each fix has a regression test that was seen to fail first.
 Fixed
