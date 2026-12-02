@@ -36,3 +36,12 @@ fn large_scale_with_spilling_matches_sqlite() {
     let text = harness(&["--seeds", "9000:9001", "--scale", "large"]);
     eprintln!("{}", text.lines().next().unwrap_or(""));
 }
+
+#[test]
+fn reopen_kill_and_checkpoint_between_chunks_matches_sqlite() {
+    // Round IV: the data modification phase runs against a file that is closed (cleanly or with
+    // SIGKILL), recovered and checkpointed between small chunks of the workload.
+    let seeds = std::env::var("QE_DIFF_PERSIST_SEEDS").unwrap_or_else(|_| "300:312".into());
+    let text = harness(&["--seeds", &seeds, "--persist", "--queries", "10"]);
+    eprintln!("{}", text.lines().next().unwrap_or(""));
+}

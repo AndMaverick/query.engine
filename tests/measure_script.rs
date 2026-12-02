@@ -57,3 +57,24 @@ fn unknown_option_is_a_usage_error() {
     let (o, _) = run(&["--bogus"], "true", "true");
     assert_eq!(o.status.code(), Some(2));
 }
+
+#[test]
+fn a_quick_smoke_run_must_not_replace_the_full_size_latest_record() {
+    // latest.json is documented as the raw record of the full 500,000 row run. A `--quick` run
+    // (50,000 rows) used to overwrite it.
+    let d = TempDir::new("measure-latest");
+    std::fs::write(d.path().join("latest.json"), "FULL RUN RECORD").unwrap();
+    let run_with = |args: &[&str]| {
+        Command::new("bash")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/measure.sh"))
+            .args(args)
+            .env("QE_MEASURE_OUT_DIR", d.path())
+            .env("QE_MEASURE_BENCH_CMD", "echo '{\"quick\": true}' > \"$QE_BENCH_OUT\"")
+            .output()
+            .unwrap()
+    };
+    assert!(run_with(&["--quick", "--no-tests"]).status.success());
+    assert_eq!(std::fs::read_to_string(d.path().join("latest.json")).unwrap(), "FULL RUN RECORD", "a quick run replaced latest.json");
+    assert!(run_with(&["--no-tests"]).status.success());
+    assert_ne!(std::fs::read_to_string(d.path().join("latest.json")).unwrap(), "FULL RUN RECORD", "a full run must update latest.json");
+}

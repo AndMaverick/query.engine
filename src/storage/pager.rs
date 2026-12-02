@@ -86,6 +86,8 @@ pub struct PagerStats {
     pub checkpoints: AtomicU64,
     pub frames_written: AtomicU64,
     pub recovered_frames: AtomicU64,
+    /// Automatic checkpoints that failed after their commit was already durable.
+    pub checkpoint_failures: AtomicU64,
 }
 
 struct Slot {
@@ -187,6 +189,8 @@ pub struct Pager {
     pub stats: PagerStats,
     /// Test hook: abort (simulating a crash) after writing N bytes of the next WAL append.
     crash_after_bytes: AtomicU64,
+    /// Test hook: make the next checkpoint fail with an I/O error.
+    fail_next_checkpoint: AtomicBool,
 }
 
 fn wal_path(p: &Path) -> PathBuf {
@@ -294,6 +298,7 @@ impl Pager {
             poisoned: AtomicBool::new(false),
             stats: PagerStats::default(),
             crash_after_bytes: AtomicU64::new(u64::MAX),
+            fail_next_checkpoint: AtomicBool::new(false),
         });
         pager.recover()?;
         // After recovery the main file is authoritative (the WAL has been checkpointed).
@@ -359,9 +364,12 @@ impl Pager {
                     }
                 }
                 Some(f) => {
-                    // A valid frame after a damaged one. A later commit marker proves that
-                    // committed data lies beyond the damage: that is corruption, not a torn tail.
-                    if f.commit_pages != 0 {
+                    // A valid frame after a damaged one. Only one batch can be unacknowledged: the
+                    // one right after the last commit marker, whose pages may reach the disk in any
+                    // order, so damage followed by valid frames of that same batch is a torn tail.
+                    // A frame of a later batch proves the damaged batch was acknowledged (the next
+                    // commit only starts after the previous fsync): that is corruption.
+                    if f.seq > last_seq + 1 {
                         return Err(Error::corrupt(format!("write-ahead log frame {} is damaged but later commits exist", bad_at.unwrap())));
                     }
                 }
@@ -551,6 +559,9 @@ impl Pager {
         if meta.frames == 0 {
             return Ok(true);
         }
+        if self.fail_next_checkpoint.swap(false, Ordering::SeqCst) {
+            return Err(Error::Io(std::io::Error::other("injected checkpoint failure")));
+        }
         let mut ids: Vec<(PageId, u32)> = st.index.iter().map(|(id, v)| (*id, v.last().unwrap().1)).collect();
         ids.sort_unstable();
         let mut buf = vec![0u8; FRAME_SIZE as usize];
@@ -591,6 +602,11 @@ impl Pager {
     }
 
     /// Arrange for the next commit to write only `bytes` bytes of its WAL batch and then abort the process.
+    /// Make the next checkpoint fail with an I/O error (tests).
+    pub fn inject_checkpoint_failure(&self) {
+        self.fail_next_checkpoint.store(true, Ordering::SeqCst);
+    }
+
     pub fn inject_crash_after_wal_bytes(&self, bytes: u64) {
         self.crash_after_bytes.store(bytes, Ordering::SeqCst);
     }
@@ -850,10 +866,20 @@ impl WriteTx {
         // Release our own snapshot and the gate, then checkpoint if worthwhile.
         drop(self);
         if need_ckpt {
-            let tx = pager.begin_write()?;
-            let r = pager.checkpoint_locked();
-            drop(tx);
-            r?;
+            // The commit is already durable in the log. A failing automatic checkpoint is
+            // maintenance that the next commit retries; reporting it as a failed COMMIT would
+            // invite the caller to repeat a transaction that did commit.
+            let failed = match pager.begin_write() {
+                Ok(tx) => {
+                    let r = pager.checkpoint_locked();
+                    drop(tx);
+                    r.is_err()
+                }
+                Err(_) => true,
+            };
+            if failed {
+                pager.stats.checkpoint_failures.fetch_add(1, Ordering::Relaxed);
+            }
         }
         Ok(())
     }

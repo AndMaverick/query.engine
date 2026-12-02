@@ -31,6 +31,7 @@ a certification and no external party has reviewed the code.
   provides one if it is reachable by untrusted networks.
 * The server refuses to start without a token unless `--no-auth` is given, and `--no-auth`
   is refused on non-loopback addresses (tests/network.rs).
+* A captured nonce and proof allow an offline guess of the token (the hash is fast), which is why the token must be long and random.
 * Pass-the-hash: SHA-256(token) is sufficient to authenticate, so protect the process memory
   and any client that stores the hash. The token file is read once at start.
 
@@ -51,12 +52,13 @@ A client may change its own settings, but the server caps `memory_limit` (defaul
 | concurrent connections | 64 | tests/network.rs connection_limit |
 | request line size | 16 MiB (a line over the limit ends the session without being buffered) | malformed_and_oversized_requests |
 | result rows per statement | 1,000,000 | same |
-| memory per query | `memory_limit` capped at 1 GiB | same, tests/spill.rs |
+| memory per query | `memory_limit` capped at 1 GiB; the cap applies to every `SET` as it executes, including several statements in one request | tests/network.rs connection_limit_and_memory_ceiling and memory_ceiling_holds_inside_one_script_request, tests/spill.rs |
 | statement timeout | off unless the client sets it | tests/concurrency.rs, tests/spill.rs |
+| unauthenticated connection | 10 s to authenticate (trickled bytes do not extend it), request line at most 4096 bytes before authentication | tests/network.rs unauthenticated_connections |
 | idle connection | 600 s | server code path, not separately tested |
 | idle open transaction | 60 s then rolled back | idle_transaction_is_rolled_back |
 | SQL nesting and chain length | 128 and 1000 | tests/fuzz.rs |
-Not controlled: CPU time of a statement without a timeout, disk used by data (no quota), spill
+Not controlled: the size in bytes of a result (only the row count is capped, so wide rows can use far more memory than the row cap suggests), CPU time of a statement without a timeout, disk used by data (no quota), spill
 file volume (bounded only by `temp_dir` free space), slow readers holding connections open
 inside the idle timeout.
 

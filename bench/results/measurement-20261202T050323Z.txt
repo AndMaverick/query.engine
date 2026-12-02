@@ -1,0 +1,87 @@
+== query.engine measurement 20261202T050323Z
+commit:   6bb56c7 (uncommitted changes present)
+rustc:    rustc 1.97.0 (2d8144b78 2026-07-07)
+cargo:    cargo 1.97.0 (c980f4866 2026-06-30)
+kernel:   Linux 6.18.44-fc-v1098 x86_64
+cpu:      Intel(R) Xeon(R) Processor @ 2.10GHz
+cpus:     2
+memory:   7.8 GiB
+bench fs: ext4 /dev/vda
+load average at start (1, 5, 15 min): 0.24 0.49 1.04
+
+== source measurement (tools/loc.py)
+application, Rust (src/, excluding unit tests)     14328 total   13492 non-blank    38 files   694 fn  169 types
+application, Python client                           158 total     123 non-blank     1 files    22 fn    3 types
+tests, Rust unit tests inside src/                   315 total     288 non-blank     7 files    27 fn    0 types
+tests, Rust integration tests (tests/)              2770 total    2630 non-blank    15 files   130 fn    3 types
+tests, Python (differential harness, client tests)    1078 total     969 non-blank     2 files    55 fn    5 types
+benchmark program (bench/)                           494 total     470 non-blank     1 files    19 fn    2 types
+Rust modules (source files under src/): 38
+test functions: 24 unit, 88 integration, 6 Python client tests
+== benchmark: cargo bench
+   Compiling query-engine v0.1.0 (/home/claude/andmaverick/black-vault2/query.engine)
+    Finished `bench` profile [optimized] target(s) in 37.72s
+     Running bench/qe_bench.rs (target/release/deps/qe_bench-e33e47ffcc41d236)
+query.engine benchmark: 50000 fact rows, 1000 dimension rows, dir /tmp, load average at start 0.58 0.55 1.03
+bulk load                                          1083 ms         46178 rows/s (one transaction, prepared insert, fsync on commit)
+CREATE INDEX on facts(k)                             54 ms        922171 rows/s
+database file 7.6 MiB, WAL 0.0 MiB
+
+-- queries
+scan: count(*)                               median       7.59 ms  min       7.49 ms  out        1 rows  peak        176 B  spilled          0 B       6588906 input rows/s
+scan+filter+agg: sum(v) WHERE g < 100        median       8.42 ms  min       8.41 ms  out        1 rows  peak        232 B  spilled          0 B       5938893 input rows/s
+scan: LIKE on text                           median      19.70 ms  min      17.49 ms  out        1 rows  peak        176 B  spilled          0 B       2537768 input rows/s
+group by g (1000 groups)                     median      15.58 ms  min      15.52 ms  out     1000 rows  peak     368000 B  spilled          0 B       3208397 input rows/s
+group by k (dim cardinality)                 median      10.51 ms  min      10.20 ms  out     1000 rows  peak     256000 B  spilled          0 B       4758912 input rows/s
+distinct g,k                                 median      18.39 ms  min      18.09 ms  out    48818 rows  peak    8201424 B  spilled          0 B       2719118 input rows/s
+top-N: ORDER BY v DESC LIMIT 100             median      16.39 ms  min      16.25 ms  out      100 rows  peak          0 B  spilled          0 B       3050535 input rows/s
+sort: ORDER BY s (full, default memory)      median      65.63 ms  min      55.97 ms  out    50000 rows  peak    6849968 B  spilled          0 B        761897 input rows/s
+window: row_number() over (partition by g)   median      35.93 ms  min      34.59 ms  out    50000 rows  peak    6010800 B  spilled          0 B       1391611 input rows/s
+union (distinct)                             median      24.18 ms  min      24.09 ms  out     1000 rows  peak     256000 B  spilled          0 B       2068124 input rows/s
+join facts x dims, hash: group by region     median      17.35 ms  min      17.01 ms  out       20 rows  peak     133120 B  spilled          0 B       2940064 input rows/s
+join facts x dims, merge: group by region    median      33.22 ms  min      32.86 ms  out       20 rows  peak    4906304 B  spilled          0 B       1535191 input rows/s
+join facts x dims, auto (optimizer choice): group by region median      16.88 ms  min      16.58 ms  out       20 rows  peak     133120 B  spilled          0 B       3021455 input rows/s
+join, nested loop (2000 facts x dims)        median      98.98 ms  min      98.21 ms  out       20 rows  peak      52000 B  spilled          0 B         30309 input rows/s
+join, 3 way with filter                      median      19.62 ms  min      19.46 ms  out       20 rows  peak     548600 B  spilled          0 B       5098133 input rows/s
+spill: ORDER BY s under 8mb                  median      27.86 ms  min      27.65 ms  out    50000 rows  peak    6849968 B  spilled          0 B       1794626 input rows/s
+spill: group by id under 8mb                 median      28.87 ms  min      28.84 ms  out    50000 rows  peak    8388608 B  spilled     327408 B       1731938 input rows/s
+spill: self hash join under 8mb              median      53.49 ms  min      53.30 ms  out        1 rows  peak    4194304 B  spilled    1333492 B       1869583 input rows/s
+
+-- indexes
+point lookup by primary key (rowid)                7816 lookups/s  p50    127.1 us  p99    191.2 us  (20000 rows)
+point lookup by secondary index (k)                4861 lookups/s  p50    195.9 us  p99    303.9 us  (2000 rows)
+same k lookup, indexes disabled (full scan)         122 lookups/s  p50   8209.9 us  p99   8532.9 us  (10 rows)
+range scan, index on id: 1% of rows          median       0.30 ms  min       0.27 ms  out        1 rows  peak        232 B  spilled          0 B       1694375 input rows/s
+range scan via secondary index: k < 100      median       8.55 ms  min       8.42 ms  out        1 rows  peak        232 B  spilled          0 B             0 input rows/s
+same range, indexes disabled                 median       8.98 ms  min       8.37 ms  out        1 rows  peak        232 B  spilled          0 B       5566059 input rows/s
+
+-- network
+network: point lookup round trip                   4558 req/s  p50    206.8 us  p99    389.8 us (loopback, 1 client, point lookup)
+network: 4 concurrent clients                     11876 req/s  (4 clients x 2500, server threads and clients share the same CPUs)
+network: 50000 row result                            87 ms for 50000 rows (577034 rows/s over JSON)
+clean reopen                                       1.16 ms (checkpointed database, 50000 rows)
+integrity_check, full database                     39.6 ms (0 problems)
+
+-- transactions
+autocommit insert, fsync on                        2673 commits/s  (1000 autocommit inserts, 0.37 ms each)
+batched insert 1000/txn, fsync on                 57270 rows/s  (20 txns of 1000 rows, 17.46 ms per txn)
+concurrent autocommit writers x1, fsync on         2550 commits/s  (1 writer threads, 250 commits)
+concurrent autocommit writers x2, fsync on         3008 commits/s  (2 writer threads, 500 commits)
+concurrent autocommit writers x4, fsync on         2866 commits/s  (4 writer threads, 1000 commits)
+autocommit insert, fsync off                      32421 commits/s  (20000 autocommit inserts, 0.03 ms each)
+batched insert 1000/txn, fsync off                62090 rows/s  (100 txns of 1000 rows, 16.11 ms per txn)
+concurrent autocommit writers x1, fsync off       21681 commits/s  (1 writer threads, 4000 commits)
+concurrent autocommit writers x2, fsync off       19133 commits/s  (2 writer threads, 8000 commits)
+concurrent autocommit writers x4, fsync off       20974 commits/s  (4 writer threads, 16000 commits)
+mixed: 1 writer + 2 readers (fsync off)      writer    21269 commits/s while 2 reader threads ran       40 full-table counts/s
+
+-- recovery
+recovery after abort, 100 commits            WAL     4.1 MiB  recovery (open)     14.9 ms  count     3.1 ms  integrity_check      0.9 ms  rows 10000
+recovery after abort, 1000 commits           WAL    40.6 MiB  recovery (open)    118.4 ms  count    29.5 ms  integrity_check     11.4 ms  rows 100000
+recovery after abort, 5000 commits           WAL   203.3 MiB  recovery (open)    440.0 ms  count   122.8 ms  integrity_check    230.9 ms  rows 500000
+
+process peak resident set 125.5 MiB, load average at end 0.74 0.59 1.03, total wall time 29.2 s
+results written to /home/claude/andmaverick/black-vault2/query.engine/bench/results/bench-20261202T050323Z.json
+
+load average at end: 0.74 0.59 1.03
+RESULT: ok

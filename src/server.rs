@@ -53,6 +53,8 @@ pub struct ServerConfig {
     pub txn_idle_timeout: Duration,
     /// Pause after a failed authentication attempt, before the connection is closed.
     pub auth_failure_delay: Duration,
+    /// Time a new connection has to complete authentication before it is closed.
+    pub auth_timeout: Duration,
 }
 
 impl Default for ServerConfig {
@@ -67,6 +69,7 @@ impl Default for ServerConfig {
             idle_timeout: Duration::from_secs(600),
             txn_idle_timeout: Duration::from_secs(60),
             auth_failure_delay: Duration::from_millis(250),
+            auth_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -98,6 +101,9 @@ fn random_nonce() -> Result<String> {
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| Error::Io(std::io::Error::other(format!("cannot read /dev/urandom for the authentication nonce: {e}"))))?;
     Ok(hex(&b))
 }
+
+/// Longest request line accepted before authentication (the proof is 64 hex characters).
+const PRE_AUTH_LINE_BYTES: usize = 4096;
 
 struct Shared {
     db: Arc<Database>,
@@ -210,10 +216,14 @@ enum Line {
 }
 
 /// Read one `\n` terminated line into `buf` without ever buffering more than `max` bytes.
-/// Returns `Idle` on a socket read timeout so the caller can check for shutdown; partial
+/// Returns `Idle` on a socket read timeout, or once `deadline` has passed even while bytes keep
+/// arriving, so the caller can check for shutdown and deadlines; partial
 /// data stays in `buf` and the next call continues the same line.
-fn read_line(r: &mut BufReader<TcpStream>, buf: &mut Vec<u8>, max: usize) -> std::io::Result<Line> {
+fn read_line(r: &mut BufReader<TcpStream>, buf: &mut Vec<u8>, max: usize, deadline: Option<Instant>) -> std::io::Result<Line> {
     loop {
+        if deadline.is_some_and(|d| Instant::now() > d) {
+            return Ok(Line::Idle);
+        }
         let chunk = match r.fill_buf() {
             Ok(c) => c,
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Ok(Line::Idle),
@@ -270,15 +280,24 @@ fn serve(sh: &Shared, stream: TcpStream) -> std::io::Result<()> {
     send(&mut w, &hello)?;
 
     let mut conn: Connection = sh.db.connect();
+    conn.set_memory_ceiling(sh.cfg.max_memory_limit);
     let mut authed = sh.token_hash.is_none();
     let mut buf: Vec<u8> = Vec::new();
     let mut last = Instant::now();
+    let connected = Instant::now();
     loop {
         if sh.stop.load(Ordering::SeqCst) {
             let _ = send(&mut w, &error_to_json(&Error::Resource("server is shutting down".into())));
             return Ok(());
         }
-        match read_line(&mut r, &mut buf, sh.cfg.max_line_bytes)? {
+        // Anonymous peers get a short deadline (not extended by trickling bytes) and a small
+        // request line limit, so they cannot hold connection slots or buffer megabytes.
+        if !authed && connected.elapsed() > sh.cfg.auth_timeout {
+            let _ = send(&mut w, &error_to_json(&Error::Auth("authentication timed out".into())));
+            return Ok(());
+        }
+        let line_limit = if authed { sh.cfg.max_line_bytes } else { sh.cfg.max_line_bytes.min(PRE_AUTH_LINE_BYTES) };
+        match read_line(&mut r, &mut buf, line_limit, if authed { None } else { Some(connected + sh.cfg.auth_timeout) })? {
             Line::Eof => return Ok(()),
             Line::Idle => {
                 let limit = if conn.in_transaction() { sh.cfg.txn_idle_timeout } else { sh.cfg.idle_timeout };
@@ -289,7 +308,7 @@ fn serve(sh: &Shared, stream: TcpStream) -> std::io::Result<()> {
                 continue;
             }
             Line::TooLong => {
-                let _ = send(&mut w, &error_to_json(&Error::Protocol(format!("request line exceeds {} bytes", sh.cfg.max_line_bytes))));
+                let _ = send(&mut w, &error_to_json(&Error::Protocol(format!("request line exceeds {line_limit} bytes"))));
                 return Ok(());
             }
             Line::Data => {}

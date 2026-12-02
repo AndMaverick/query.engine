@@ -192,3 +192,107 @@ fn damage_before_a_later_commit_is_reported_as_corruption() {
         Ok(_) => panic!("a damaged frame followed by later commits must not be silently dropped"),
     }
 }
+
+/// Frame numbers (0 based) of the log, with the commit sequence stored in each frame header.
+fn wal_frame_seqs(data: &[u8]) -> Vec<u64> {
+    let frame = 24 + 4096;
+    (0..(data.len() - 16) / frame).map(|n| u64::from_le_bytes(data[16 + n * frame + 4..16 + n * frame + 12].try_into().unwrap())).collect()
+}
+
+/// Power loss can persist the tail of an unacknowledged commit (including its commit marker)
+/// while an earlier frame of the same batch never reached the disk. That batch was never
+/// acknowledged, so recovery must drop it and open; only damage before a LATER commit is
+/// corruption.
+#[test]
+fn reordered_write_back_of_the_last_unacknowledged_commit_is_a_torn_tail_not_corruption() {
+    let dir = TempDir::new("walreorder");
+    let path = dir.file("db.qdb");
+    let wal = format!("{}-wal", path.display());
+    make_base(&path);
+    assert_eq!(run_child(&path, u64::MAX - 1).signal(), Some(6));
+    let mut data = std::fs::read(&wal).unwrap();
+    let seqs = wal_frame_seqs(&data);
+    let last = *seqs.last().unwrap();
+    assert_eq!(last, 2, "two commits were written");
+    let in_last: Vec<usize> = (0..seqs.len()).filter(|&i| seqs[i] == last).collect();
+    assert!(in_last.len() > 4);
+    let victim = in_last[in_last.len() / 2];
+    data[16 + victim * (24 + 4096) + 24 + 100] ^= 0xff;
+    std::fs::write(&wal, data).unwrap();
+    let db = Database::open(&path, test_config()).expect("a damaged frame inside the final batch is a torn tail");
+    let mut c = db.connect();
+    assert_eq!(q(&mut c, "SELECT count(*) FROM t"), rows(&[&[&(BASE_ROWS + FIRST_BATCH).to_string()]]));
+    assert_eq!(q(&mut c, "PRAGMA integrity_check"), rows(&[&["ok"]]));
+}
+
+/// A crash in the middle of a checkpoint leaves the main file part old, part new (even with a
+/// torn page) while the log is still complete. Recovery must replay the log over whatever the
+/// main file holds and reach exactly the committed state.
+#[test]
+fn crash_in_the_middle_of_a_checkpoint_recovers_the_committed_state() {
+    let dir = TempDir::new("ckpt-mid");
+    let path = dir.file("db.qdb");
+    let wal = format!("{}-wal", path.display());
+    make_base(&path);
+    let m0 = std::fs::read(&path).unwrap();
+    let expected;
+    let wal_bytes;
+    {
+        let db = Database::open(&path, test_config()).unwrap();
+        let mut c = db.connect();
+        run(&mut c, &insert_sql(BASE_ROWS + 1, 60));
+        run(&mut c, "UPDATE t SET s = 'changed' WHERE id % 3 = 0");
+        run(&mut c, "DELETE FROM t WHERE id % 7 = 0");
+        run(&mut c, "CREATE TABLE u (a INTEGER)");
+        run(&mut c, "INSERT INTO u VALUES (1), (2)");
+        expected = (q(&mut c, "SELECT id, s FROM t ORDER BY id"), q(&mut c, "SELECT a FROM u ORDER BY a"));
+        wal_bytes = std::fs::read(&wal).unwrap();
+        assert!(wal_bytes.len() > 16 + 4120 * 4, "the commits must still be in the log");
+        // db drops here: the checkpoint copies the log into the main file
+    }
+    let m1 = std::fs::read(&path).unwrap();
+    assert!(m1.len() >= m0.len());
+    let pages = m1.len() / 4096;
+    let variants: Vec<(&str, Vec<u8>, bool)> = {
+        let mut v = Vec::new();
+        // (a) checkpoint finished writing and syncing the main file, log not yet reset
+        v.push(("main new, log intact", m1.clone(), true));
+        // (b) only every other page copied so far
+        let mut half = m0.clone();
+        half.resize(m1.len(), 0);
+        for p in (0..pages).step_by(2) {
+            half[p * 4096..(p + 1) * 4096].copy_from_slice(&m1[p * 4096..(p + 1) * 4096]);
+        }
+        v.push(("half the pages copied", half, true));
+        // (c) a page torn in the middle of its write
+        let mut torn = m0.clone();
+        torn.resize(m1.len(), 0);
+        for p in 1..pages {
+            let (a, b) = (p * 4096, p * 4096 + 2048);
+            torn[a..b].copy_from_slice(&m1[a..b]);
+        }
+        v.push(("torn pages", torn, true));
+        // (d) main file complete, log already truncated to nothing
+        v.push(("log reset", m1.clone(), false));
+        // (e) main file complete, log holds only a fresh header (reset finished)
+        v.push(("log reset with header", m1.clone(), false));
+        v
+    };
+    for (name, main, with_log) in variants {
+        let d2 = TempDir::new("ckpt-mid-v");
+        let p2 = d2.file("db.qdb");
+        std::fs::write(&p2, &main).unwrap();
+        let w = if with_log {
+            wal_bytes.clone()
+        } else if name == "log reset" {
+            Vec::new()
+        } else {
+            wal_bytes[..16].to_vec()
+        };
+        std::fs::write(format!("{}-wal", p2.display()), w).unwrap();
+        let db = Database::open(&p2, test_config()).unwrap_or_else(|e| panic!("{name}: open failed: {e}"));
+        let mut c = db.connect();
+        assert_eq!((q(&mut c, "SELECT id, s FROM t ORDER BY id"), q(&mut c, "SELECT a FROM u ORDER BY a")), expected, "{name}");
+        assert_eq!(q(&mut c, "PRAGMA integrity_check"), rows(&[&["ok"]]), "{name}");
+    }
+}

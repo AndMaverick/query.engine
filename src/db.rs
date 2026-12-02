@@ -175,7 +175,7 @@ impl Database {
     }
 
     pub fn connect(self: &Arc<Self>) -> Connection {
-        Connection { db: self.clone(), txn: Txn::Auto, settings: self.cfg.settings.clone() }
+        Connection { db: self.clone(), txn: Txn::Auto, settings: self.cfg.settings.clone(), memory_ceiling: None }
     }
 
     pub fn pager(&self) -> &Arc<Pager> {
@@ -443,6 +443,8 @@ pub struct Connection {
     db: Arc<Database>,
     txn: Txn,
     settings: Settings,
+    /// Upper bound the `memory_limit` setting can never exceed (set by the server).
+    memory_ceiling: Option<usize>,
 }
 
 /// Everything statement execution needs apart from the transaction, cloned so that closures
@@ -488,6 +490,13 @@ impl Connection {
 
     pub fn settings_mut(&mut self) -> &mut Settings {
         &mut self.settings
+    }
+
+    /// Cap `memory_limit` for the life of this connection: the current value is lowered now and
+    /// every later `SET memory_limit` is clamped as part of the statement itself.
+    pub fn set_memory_ceiling(&mut self, bytes: usize) {
+        self.memory_ceiling = Some(bytes);
+        self.settings.memory_limit = self.settings.memory_limit.min(bytes);
     }
 
     pub fn in_transaction(&self) -> bool {
@@ -577,6 +586,9 @@ impl Connection {
             Statement::Analyze(t) => self.analyze(t.as_deref()),
             Statement::Set { name, value } => {
                 self.settings.set(name, value)?;
+                if let Some(c) = self.memory_ceiling {
+                    self.settings.memory_limit = self.settings.memory_limit.min(c);
+                }
                 Ok(Output::Done("SET".into()))
             }
             Statement::ShowTables => self.show_tables(),
@@ -590,9 +602,13 @@ impl Connection {
         match std::mem::replace(&mut self.txn, Txn::Auto) {
             Txn::Auto => Err(Error::Txn("no transaction is active".into())),
             Txn::Read { .. } => Ok(()),
-            Txn::Write { tx, .. } => match Arc::try_unwrap(tx) {
+            Txn::Write { tx, cat } => match Arc::try_unwrap(tx) {
                 Ok(tx) => tx.commit(),
-                Err(_) => Err(Error::Txn("cannot commit while a result set of the transaction is still open".into())),
+                Err(tx) => {
+                    // Keep the transaction so the application can drop the result set and retry.
+                    self.txn = Txn::Write { tx, cat };
+                    Err(Error::Txn("cannot commit while a result set of the transaction is still open".into()))
+                }
             },
         }
     }
@@ -1052,6 +1068,7 @@ impl Connection {
                     ("wal_frames".into(), p.wal_frames().to_string()),
                     ("commit_seq".into(), p.commit_seq().to_string()),
                     ("active_readers".into(), p.active_readers().to_string()),
+                    ("checkpoint_failures".into(), p.stats.checkpoint_failures.load(Ordering::Relaxed).to_string()),
                     ("buffer_pool_hits".into(), hits.to_string()),
                     ("buffer_pool_misses".into(), misses.to_string()),
                     ("statements_executed".into(), self.db.queries.load(Ordering::Relaxed).to_string()),

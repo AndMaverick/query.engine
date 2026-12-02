@@ -1,0 +1,436 @@
+{
+  "config": {
+    "buffer_pool_pages": 16384,
+    "dim_rows": 1000,
+    "directory": "/tmp",
+    "fact_rows": 50000,
+    "page_size": 4096,
+    "quick": true,
+    "repetitions": 3
+  },
+  "hardware": {
+    "cpu_model": ": Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "kernel": "6.18.44-fc-v1098 (builder@sandboxing) (gcc (GCC) 15.3.0, GNU ld (GNU Binutils) 2.46) #1 SMP PREEMPT_DYNAMIC @0",
+    "logical_cpus": 2,
+    "mem_total": "8216124 kB"
+  },
+  "indexes": [
+    {
+      "lookups": 20000,
+      "lookups_per_sec": 7815.591884785208,
+      "name": "point lookup by primary key (rowid)",
+      "p50_us": 127.119,
+      "p99_us": 191.206,
+      "rows_returned": 20000,
+      "sql": "SELECT id, v FROM facts WHERE id = ?"
+    },
+    {
+      "lookups": 2000,
+      "lookups_per_sec": 4860.82728436796,
+      "name": "point lookup by secondary index (k)",
+      "p50_us": 195.873,
+      "p99_us": 303.896,
+      "rows_returned": 2000,
+      "sql": "SELECT count(*), sum(v) FROM facts WHERE k = ?"
+    },
+    {
+      "lookups": 10,
+      "lookups_per_sec": 121.75750628938398,
+      "name": "same k lookup, indexes disabled (full scan)",
+      "p50_us": 8209.929,
+      "p99_us": 8532.909,
+      "rows_returned": 10,
+      "sql": "SELECT count(*), sum(v) FROM facts WHERE k = ?"
+    },
+    {
+      "input_rows": 500,
+      "input_rows_per_sec": 1694375.3515828855,
+      "median_ms": 0.29509399999999997,
+      "min_ms": 0.273733,
+      "name": "range scan, index on id: 1% of rows",
+      "output_rows": 1,
+      "peak_query_memory_bytes": 232,
+      "spilled_bytes": 0,
+      "sql": "SELECT count(*), sum(v) FROM facts WHERE id BETWEEN 1000 AND 1500"
+    },
+    {
+      "input_rows": 0,
+      "input_rows_per_sec": 0.0,
+      "median_ms": 8.545413,
+      "min_ms": 8.422663,
+      "name": "range scan via secondary index: k < 100",
+      "output_rows": 1,
+      "peak_query_memory_bytes": 232,
+      "spilled_bytes": 0,
+      "sql": "SELECT count(*), sum(v) FROM facts WHERE k < 100"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 5566058.70833819,
+      "median_ms": 8.983017,
+      "min_ms": 8.374664000000001,
+      "name": "same range, indexes disabled",
+      "output_rows": 1,
+      "peak_query_memory_bytes": 232,
+      "spilled_bytes": 0,
+      "sql": "SELECT count(*), sum(v) FROM facts WHERE k < 100"
+    }
+  ],
+  "load_and_maintenance": [
+    {
+      "ms": 1082.7678190000001,
+      "name": "bulk load, one transaction",
+      "rows": 50000,
+      "rows_per_sec": 46177.95165558018
+    },
+    {
+      "ms": 54.219879,
+      "name": "create index on facts(k)",
+      "rows": 50000,
+      "rows_per_sec": 922170.9993118944
+    },
+    {
+      "ms": 49.064246,
+      "name": "analyze"
+    },
+    {
+      "bytes_per_row": 159.82592,
+      "db_bytes": 7991296,
+      "name": "file sizes after load",
+      "wal_bytes": 16
+    },
+    {
+      "ms": 1.162356,
+      "name": "clean reopen"
+    },
+    {
+      "ms": 39.572738,
+      "name": "integrity_check, full database",
+      "problems": 0
+    }
+  ],
+  "load_average_end": "0.74 0.59 1.03",
+  "load_average_start": "0.58 0.55 1.03",
+  "network": [
+    {
+      "name": "network point lookup, 1 client",
+      "p50_us": 206.802,
+      "p99_us": 389.82300000000004,
+      "requests_per_sec": 4558.25887697031
+    },
+    {
+      "name": "network point lookup, 4 clients",
+      "requests_per_sec": 11875.60727476473
+    },
+    {
+      "ms": 86.650044,
+      "name": "network 50000 row result",
+      "rows": 50000,
+      "rows_per_sec": 577033.75199671
+    }
+  ],
+  "process_peak_rss_kb": 128560,
+  "queries": [
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 6588906.153287212,
+      "median_ms": 7.588513,
+      "min_ms": 7.493920999999999,
+      "name": "scan: count(*)",
+      "output_rows": 1,
+      "peak_query_memory_bytes": 176,
+      "spilled_bytes": 0,
+      "sql": "SELECT count(*) FROM facts"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 5938892.596077623,
+      "median_ms": 8.419078,
+      "min_ms": 8.410195,
+      "name": "scan+filter+agg: sum(v) WHERE g < 100",
+      "output_rows": 1,
+      "peak_query_memory_bytes": 232,
+      "spilled_bytes": 0,
+      "sql": "SELECT sum(v), count(*) FROM facts WHERE g < 100"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 2537767.950863534,
+      "median_ms": 19.702353,
+      "min_ms": 17.488718,
+      "name": "scan: LIKE on text",
+      "output_rows": 1,
+      "peak_query_memory_bytes": 176,
+      "spilled_bytes": 0,
+      "sql": "SELECT count(*) FROM facts WHERE s LIKE 'row-00%'"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 3208397.2740173405,
+      "median_ms": 15.584105,
+      "min_ms": 15.520694,
+      "name": "group by g (1000 groups)",
+      "output_rows": 1000,
+      "peak_query_memory_bytes": 368000,
+      "spilled_bytes": 0,
+      "sql": "SELECT g, count(*), sum(v), avg(v), max(s) FROM facts GROUP BY g"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 4758911.633102381,
+      "median_ms": 10.506604,
+      "min_ms": 10.198311,
+      "name": "group by k (dim cardinality)",
+      "output_rows": 1000,
+      "peak_query_memory_bytes": 256000,
+      "spilled_bytes": 0,
+      "sql": "SELECT k, count(*), sum(v) FROM facts GROUP BY k"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 2719118.2399865487,
+      "median_ms": 18.388313999999998,
+      "min_ms": 18.087932000000002,
+      "name": "distinct g,k",
+      "output_rows": 48818,
+      "peak_query_memory_bytes": 8201424,
+      "spilled_bytes": 0,
+      "sql": "SELECT DISTINCT g, k FROM facts"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 3050535.475744735,
+      "median_ms": 16.390565,
+      "min_ms": 16.252563000000002,
+      "name": "top-N: ORDER BY v DESC LIMIT 100",
+      "output_rows": 100,
+      "peak_query_memory_bytes": 0,
+      "spilled_bytes": 0,
+      "sql": "SELECT id, v FROM facts ORDER BY v DESC LIMIT 100"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 761896.994909111,
+      "median_ms": 65.625669,
+      "min_ms": 55.973026000000004,
+      "name": "sort: ORDER BY s (full, default memory)",
+      "output_rows": 50000,
+      "peak_query_memory_bytes": 6849968,
+      "spilled_bytes": 0,
+      "sql": "SELECT id, s FROM facts ORDER BY s"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 1391611.460744213,
+      "median_ms": 35.929569,
+      "min_ms": 34.588142000000005,
+      "name": "window: row_number() over (partition by g)",
+      "output_rows": 50000,
+      "peak_query_memory_bytes": 6010800,
+      "spilled_bytes": 0,
+      "sql": "SELECT id, row_number() OVER (PARTITION BY g ORDER BY id) FROM facts"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 2068124.432429101,
+      "median_ms": 24.176495,
+      "min_ms": 24.089715,
+      "name": "union (distinct)",
+      "output_rows": 1000,
+      "peak_query_memory_bytes": 256000,
+      "spilled_bytes": 0,
+      "sql": "SELECT g FROM facts WHERE id % 2 = 0 UNION SELECT g FROM facts WHERE id % 3 = 0"
+    },
+    {
+      "input_rows": 51000,
+      "input_rows_per_sec": 2940064.3666562336,
+      "median_ms": 17.346559000000003,
+      "min_ms": 17.010618,
+      "name": "join facts x dims, hash: group by region",
+      "output_rows": 20,
+      "peak_query_memory_bytes": 133120,
+      "spilled_bytes": 0,
+      "sql": "SELECT d.region, count(*), sum(f.v) FROM facts f JOIN dims d ON f.k = d.k GROUP BY d.region"
+    },
+    {
+      "input_rows": 51000,
+      "input_rows_per_sec": 1535191.1413812006,
+      "median_ms": 33.220619,
+      "min_ms": 32.857171,
+      "name": "join facts x dims, merge: group by region",
+      "output_rows": 20,
+      "peak_query_memory_bytes": 4906304,
+      "spilled_bytes": 0,
+      "sql": "SELECT d.region, count(*), sum(f.v) FROM facts f JOIN dims d ON f.k = d.k GROUP BY d.region"
+    },
+    {
+      "input_rows": 51000,
+      "input_rows_per_sec": 3021455.354472107,
+      "median_ms": 16.879282999999997,
+      "min_ms": 16.576259999999998,
+      "name": "join facts x dims, auto (optimizer choice): group by region",
+      "output_rows": 20,
+      "peak_query_memory_bytes": 133120,
+      "spilled_bytes": 0,
+      "sql": "SELECT d.region, count(*), sum(f.v) FROM facts f JOIN dims d ON f.k = d.k GROUP BY d.region"
+    },
+    {
+      "input_rows": 3000,
+      "input_rows_per_sec": 30308.798771580347,
+      "median_ms": 98.981158,
+      "min_ms": 98.21082,
+      "name": "join, nested loop (2000 facts x dims)",
+      "output_rows": 20,
+      "peak_query_memory_bytes": 52000,
+      "spilled_bytes": 0,
+      "sql": "SELECT d.region, count(*) FROM facts f JOIN dims d ON f.k = d.k WHERE f.id <= 2000 GROUP BY d.region"
+    },
+    {
+      "input_rows": 100000,
+      "input_rows_per_sec": 5098132.681452101,
+      "median_ms": 19.615025000000003,
+      "min_ms": 19.456228,
+      "name": "join, 3 way with filter",
+      "output_rows": 20,
+      "peak_query_memory_bytes": 548600,
+      "spilled_bytes": 0,
+      "sql": "SELECT d.region, count(*), sum(a.v + b.v) FROM facts a JOIN facts b ON a.id = b.id JOIN dims d ON a.k = d.k WHERE a.g < 50 GROUP BY d.region"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 1794626.0139367783,
+      "median_ms": 27.860958,
+      "min_ms": 27.647244,
+      "name": "spill: ORDER BY s under 8mb",
+      "output_rows": 50000,
+      "peak_query_memory_bytes": 6849968,
+      "spilled_bytes": 0,
+      "sql": "SELECT id, s FROM facts ORDER BY s"
+    },
+    {
+      "input_rows": 50000,
+      "input_rows_per_sec": 1731937.5625424304,
+      "median_ms": 28.869401,
+      "min_ms": 28.839926,
+      "name": "spill: group by id under 8mb",
+      "output_rows": 50000,
+      "peak_query_memory_bytes": 8388608,
+      "spilled_bytes": 327408,
+      "sql": "SELECT id, count(*), sum(v) FROM facts GROUP BY id"
+    },
+    {
+      "input_rows": 100000,
+      "input_rows_per_sec": 1869582.9768038595,
+      "median_ms": 53.487864,
+      "min_ms": 53.296937,
+      "name": "spill: self hash join under 8mb",
+      "output_rows": 1,
+      "peak_query_memory_bytes": 4194304,
+      "spilled_bytes": 1333492,
+      "sql": "SELECT count(*), sum(a.v) FROM facts a JOIN facts b ON a.id = b.id"
+    }
+  ],
+  "recovery": [
+    {
+      "child_write_ms": 214.025924,
+      "commits": 100,
+      "db_bytes_at_crash": 8192,
+      "first_count_ms": 3.114324,
+      "integrity_check_ms": 0.8948400000000001,
+      "name": "recovery after abort, 100 commits of 100 rows",
+      "open_ms": 14.905259000000001,
+      "rows": 10000,
+      "wal_bytes_at_crash": 4251856
+    },
+    {
+      "child_write_ms": 2162.715658,
+      "commits": 1000,
+      "db_bytes_at_crash": 8192,
+      "first_count_ms": 29.547468000000002,
+      "integrity_check_ms": 11.385701,
+      "name": "recovery after abort, 1000 commits of 100 rows",
+      "open_ms": 118.399035,
+      "rows": 100000,
+      "wal_bytes_at_crash": 42621416
+    },
+    {
+      "child_write_ms": 11592.174473,
+      "commits": 5000,
+      "db_bytes_at_crash": 8192,
+      "first_count_ms": 122.752251,
+      "integrity_check_ms": 230.881642,
+      "name": "recovery after abort, 5000 commits of 100 rows",
+      "open_ms": 439.95114,
+      "rows": 500000,
+      "wal_bytes_at_crash": 213156456
+    }
+  ],
+  "tool": "query.engine bench/qe_bench.rs",
+  "transactions": [
+    {
+      "commits": 1000,
+      "commits_per_sec": 2672.752102691498,
+      "ms_per_commit": 0.374146184,
+      "name": "autocommit insert, fsync on"
+    },
+    {
+      "ms_per_txn": 17.46128475,
+      "name": "batched insert 1000 rows per txn, fsync on",
+      "rows_per_sec": 57269.55457845105
+    },
+    {
+      "commits": 250,
+      "commits_per_sec": 2549.7693820286117,
+      "name": "concurrent autocommit writers x1, fsync on",
+      "threads": 1
+    },
+    {
+      "commits": 500,
+      "commits_per_sec": 3008.384849918298,
+      "name": "concurrent autocommit writers x2, fsync on",
+      "threads": 2
+    },
+    {
+      "commits": 1000,
+      "commits_per_sec": 2866.4141426511874,
+      "name": "concurrent autocommit writers x4, fsync on",
+      "threads": 4
+    },
+    {
+      "commits": 20000,
+      "commits_per_sec": 32420.92917131557,
+      "ms_per_commit": 0.030844273300000002,
+      "name": "autocommit insert, fsync off"
+    },
+    {
+      "ms_per_txn": 16.10578168,
+      "name": "batched insert 1000 rows per txn, fsync off",
+      "rows_per_sec": 62089.50424565795
+    },
+    {
+      "commits": 4000,
+      "commits_per_sec": 21680.51045851293,
+      "name": "concurrent autocommit writers x1, fsync off",
+      "threads": 1
+    },
+    {
+      "commits": 8000,
+      "commits_per_sec": 19133.364949305575,
+      "name": "concurrent autocommit writers x2, fsync off",
+      "threads": 2
+    },
+    {
+      "commits": 16000,
+      "commits_per_sec": 20974.2957030431,
+      "name": "concurrent autocommit writers x4, fsync off",
+      "threads": 4
+    },
+    {
+      "name": "mixed: 1 writer + 2 readers, fsync off",
+      "reader_queries_per_sec": 40.41045795427969,
+      "writer_commits_per_sec": 21268.662081199836
+    }
+  ],
+  "unix_time": 1796187871,
+  "wall_seconds": 29.176473511
+}

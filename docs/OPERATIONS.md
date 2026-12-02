@@ -31,6 +31,7 @@ qe-server /var/lib/qe/main.qdb --listen 127.0.0.1:7878 --token-file /etc/qe/toke
 | `--max-result-rows` | 1000000 | per statement |
 | `--idle-timeout` | 600 s | connections with no open transaction |
 | `--txn-idle-timeout` | 60 s | connections with an open transaction are rolled back and closed |
+| `--auth-timeout` | 10 s | a connection that has not authenticated by then is closed; before authentication a request line may be at most 4096 bytes |
 | `--temp-dir` | system temp directory | spill files; needs free space for the largest sort or join |
 | `--no-sync` | off | skips fsync: faster, loses recent commits on power loss |
 Per connection settings (`SET memory_limit`, `statement_timeout`, ...) are described in API.md.
@@ -42,7 +43,10 @@ the buffer pool (4096 pages, 16 MiB, per database) plus connection threads. Size
 There is no metrics endpoint and no log. Use SQL:
 * Liveness: `{"op":"ping"}` (or `Client::ping`) answers `PONG`.
 * `PRAGMA stats`: `page_count`, `free_pages`, `wal_frames`, `commit_seq`, `active_readers`,
-  `buffer_pool_hits`, `buffer_pool_misses`, `statements_executed`.
+  `checkpoint_failures`, `buffer_pool_hits`, `buffer_pool_misses`, `statements_executed`.
+  * `checkpoint_failures` counts automatic checkpoints that failed after their commit was
+    already durable (the commit is reported as successful and the next commit retries); a
+    non zero value means the data file could not be written, check disk space and errors.
   * `wal_frames` should return to near zero after checkpoints. If it grows without bound,
     a long running reader (`active_readers` greater than zero) is blocking checkpoints.
   * A low hit ratio of buffer pool hits to misses means the working set exceeds the pool.

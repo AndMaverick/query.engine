@@ -46,6 +46,7 @@ Options:
   --max-result-rows N    largest result a single statement may return (default 1000000)
   --idle-timeout SECS    close idle connections after this long (default 600)
   --txn-idle-timeout SECS  close and roll back idle open transactions (default 60)
+  --auth-timeout SECS    close a connection that has not authenticated after this long (default 10)
   --temp-dir DIR         directory for spill files (default system temp directory)
   --no-sync              do not fsync on commit (not crash safe)
   -h, --help             show this help
@@ -81,6 +82,7 @@ fn main() {
             "--max-memory" => cfg.max_memory_limit = parse_size(&val("--max-memory")).unwrap_or_else(|e| fail(&e.to_string())),
             "--max-result-rows" => cfg.max_result_rows = num(val("--max-result-rows"), "--max-result-rows") as usize,
             "--idle-timeout" => cfg.idle_timeout = Duration::from_secs(num(val("--idle-timeout"), "--idle-timeout")),
+            "--auth-timeout" => cfg.auth_timeout = Duration::from_secs(num(val("--auth-timeout"), "--auth-timeout")),
             "--txn-idle-timeout" => cfg.txn_idle_timeout = Duration::from_secs(num(val("--txn-idle-timeout"), "--txn-idle-timeout")),
             "--temp-dir" => dbcfg.temp_dir = val("--temp-dir").into(),
             "--no-sync" => dbcfg.sync = false,

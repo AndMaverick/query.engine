@@ -72,8 +72,12 @@ All persistent state is in two files: `<name>` (the page file) and `<name>-wal`.
     reset with a fresh random salt so old frames can never be replayed. A clean close
     checkpoints too.
   * *Recovery* (on open): frames are replayed up to the last complete commit. A torn tail
-    (partial commit, trailing garbage) is discarded. A damaged frame that is followed by a
-    later valid commit is not silently dropped: it is reported as `CORRUPTION`.
+    (partial commit, trailing garbage) is discarded, including a batch whose pages reached the
+    disk out of order (a damaged frame followed by valid frames of the same final batch: that
+    commit was never acknowledged). A damaged frame followed by a frame of a LATER batch proves
+    the damaged batch was acknowledged, so it is not silently dropped: it is reported as
+    `CORRUPTION`. A crash in the middle of a checkpoint is safe because the log is only reset
+    after the page file is synced and replay is idempotent (tests/crash.rs).
   * *Snapshots*: a reader records the commit sequence number at its start and resolves every
     page through the WAL index at that sequence number, so it sees exactly the state of one
     commit regardless of concurrent writers. A checkpoint is deferred while any reader is active.

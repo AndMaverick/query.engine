@@ -15,7 +15,7 @@
 | `AUTH: authentication required or proof invalid` | wrong or missing token, or the client does not speak protocol 1 | check the token file contents (first line, trailing newline is stripped), use the bundled clients |
 | `qe-server: no token configured` | secure default | pass `--token-file`, set `QE_TOKEN`, or `--no-auth` on loopback for development |
 | `CORRUPTION: checksum mismatch` | disk or memory fault, or a file edited outside the engine | restore the last backup; do not delete the `-wal` file; run `qe file --check` on the copy |
-| `CORRUPTION` naming a WAL frame | a damaged frame followed by later valid commits | restore from backup; the engine refuses to guess which commits to drop |
+| `CORRUPTION` naming a WAL frame | a damaged frame followed by frames of a later commit (damage inside the final, unacknowledged batch is treated as a torn tail and dropped) | restore from backup; the engine refuses to guess which commits to drop |
 | `UNSUPPORTED: correlated subqueries are only supported as top level conjuncts of WHERE` | see LIMITATIONS.md | rewrite as a join or move the predicate into `WHERE` as `EXISTS` / `IN` |
 | `PARSE: ... nesting` or `chain` | input exceeds parser caps | split the statement |
 | `TYPE: cannot compare TEXT with INTEGER` | strict typing | `CAST` explicitly |

@@ -5,6 +5,24 @@ deployments and no users. This log records the development history from the comm
 so a reviewer can map each change to a commit. The database file format is version 1 and has not
 changed.
 
+## Round IV independent review (December 2026, from `6bb56c7`)
+Full report: docs/REVIEW.md. Each fix has a regression test that was seen to fail first.
+Fixed
+- Recovery no longer refuses to open after a power loss that persisted the tail of an
+  unacknowledged commit (damaged frame followed by valid frames of the same final batch is a
+  torn tail); damage followed by a later batch is still `CORRUPTION`.
+- `COMMIT` with an open result set no longer destroys the transaction.
+- The server memory ceiling is enforced on every `SET`, including inside one multi statement request.
+- Unauthenticated connections: 10 s deadline (`--auth-timeout`) and a 4096 byte line limit.
+- A failed automatic checkpoint after a durable commit is counted (`checkpoint_failures` in
+  `PRAGMA stats`) instead of failing the `COMMIT`.
+- `tools/measure.sh`: absolute `QE_MEASURE_OUT_DIR` works; `--quick` no longer overwrites `latest.json`.
+- Documentation: throughput range, RAM figure, recovery rules, new options.
+Added
+- `tests/diff/diff.py --persist`: differential run through SIGKILL, reopen and forced checkpoints.
+- Tests: crash during checkpoint (five states), checkpoint stress with a tiny pool, network and
+  script regressions (9 tests, 112 Rust tests in total).
+
 ## Round IV closeout (December 2026)
 - Dossier, testing, benchmark and deployment documents written; documentation link checker
   (`tools/check_links.py`) with a test and a CI step. Feature freeze.

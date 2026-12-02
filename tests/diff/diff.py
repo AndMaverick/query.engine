@@ -651,6 +651,105 @@ def run_qe(qe, setup_stmts, steps):
     return res[len(setup_stmts):]
 
 
+def _qe_script(qe, db, stmts, extra=()):
+    with tempfile.TemporaryDirectory() as d:
+        script = os.path.join(d, "s.sql")
+        with open(script, "w") as f:
+            for s in stmts:
+                f.write(s.rstrip().rstrip(";") + ";\n")
+        p = subprocess.run([qe, db, "--json", "--keep-going", "--no-sync", "-f", script, *extra], capture_output=True, text=True, timeout=600)
+    return [json.loads(l) for l in p.stdout.splitlines() if l.strip()], p.stderr
+
+
+def _qe_session(qe, db, stmts, kill):
+    """Feed statements to one interactive qe process (its shell, on a pseudo terminal), one at a
+    time, reading each statement's JSON result before sending the next. With `kill` the process
+    is SIGKILLed afterwards (no clean shutdown, no final checkpoint), otherwise it is asked to
+    exit normally."""
+    import pty
+    import tty
+    master, slave = pty.openpty()
+    tty.setraw(slave)
+    p = subprocess.Popen([qe, db, "--json", "--keep-going", "--no-sync"], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    os.close(slave)
+    fd = p.stdout.fileno()
+
+    def read_until_prompt():
+        buf = b""
+        while not buf.endswith(b"qe> "):
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                raise RuntimeError("qe session ended early")
+            buf += chunk
+        return buf[:-4].decode()
+
+    out = []
+    try:
+        read_until_prompt()  # banner
+        for st in stmts:
+            os.write(master, (st.rstrip().rstrip(";") + ";\n").encode())
+            text = read_until_prompt()
+            lines = [l for l in text.splitlines() if l.strip()]
+            if len(lines) != 1:
+                raise RuntimeError("expected one result line, got %r" % text[:200])
+            out.append(json.loads(lines[0]))
+        if kill:
+            p.kill()
+        else:
+            os.write(master, b".quit\n")
+        p.wait(timeout=120)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        os.close(master)
+        p.stdout.close()
+    return out
+
+
+def run_qe_persist(qe, setup_stmts, steps, rng, gen=None, tables=None):
+    """Like run_qe, but against a database file that is closed and reopened between small
+    chunks of the workload: a clean exit (checkpoint at close), or SIGKILL (the next open
+    recovers from the log), with explicit PRAGMA checkpoint statements injected at random
+    (including right before a crash) and, now and then, an uncommitted transaction that is
+    killed and must vanish. Returns one result per step."""
+    results = []
+    with tempfile.TemporaryDirectory() as d:
+        db = os.path.join(d, "p.qdb")
+        res, err = _qe_script(qe, db, setup_stmts)
+        if len(res) != len(setup_stmts):
+            raise RuntimeError("persistent setup produced %d results for %d statements; %s" % (len(res), len(setup_stmts), err[:300]))
+        i = 0
+        while i < len(steps):
+            n = rng.randint(1, 5)
+            chunk = steps[i:i + n]
+            if "BEGIN" in chunk and "ROLLBACK" not in chunk:
+                j = steps.index("ROLLBACK", i)
+                chunk = steps[i:j + 1]
+            i += len(chunk)
+            mix, marks = [], []
+            for s in chunk:
+                if rng.random() < 0.35:
+                    mix.append("PRAGMA checkpoint")
+                    marks.append(False)
+                mix.append(s)
+                marks.append(True)
+            if rng.random() < 0.3:
+                mix.append("PRAGMA checkpoint")
+                marks.append(False)
+            kill = rng.random() < 0.5
+            out = _qe_session(qe, db, mix, kill)
+            results += [r for r, keep in zip(out, marks) if keep]
+            if gen is not None and tables and rng.random() < 0.25:
+                # an uncommitted transaction that dies with the process must leave no trace
+                doomed = ["BEGIN"] + [gen.dml(rng.choice(tables)) for _ in range(rng.randint(1, 3))]
+                _qe_session(qe, db, doomed, True)
+        # final reopen: everything must verify after recovery
+        out = _qe_session(qe, db, ["PRAGMA integrity_check"], False)
+        results.append(out[0])
+    return results
+
+
 class Stats:
     def __init__(self):
         self.queries = 0
@@ -662,9 +761,10 @@ class Stats:
         self.divergences = []
         self.dml = 0
         self.per_config = Counter()
+        self.persist_runs = 0
 
 
-def run_seed(seed, qe, st, scale, nq, outdir):
+def run_seed(seed, qe, st, scale, nq, outdir, persist=False):
     rng = random.Random(seed)
     WIDE[0] = scale == "large"
     tables = gen_schema(rng, rng.randint(2, 3))
@@ -722,7 +822,15 @@ def run_seed(seed, qe, st, scale, nq, outdir):
     for q, ordered in post_queries:
         post.append(q)
     phase += post + ["PRAGMA integrity_check"]
-    res = run_qe(qe, setup, phase)
+    if persist:
+        res = run_qe_persist(qe, setup, phase, random.Random(seed * 7919 + 11), gen, tables)
+        # the final reopen's integrity check is appended after the phase's own results
+        final_integrity = res.pop()
+        if final_integrity.get("rows") != [["ok"]]:
+            st.divergences.append((seed, "<final reopen integrity_check>", "integrity check failed after the last reopen: %s" % final_integrity, setup + phase))
+        st.persist_runs += 1
+    else:
+        res = run_qe(qe, setup, phase)
     i = 0
     for s in phase:
         r = res[i]
@@ -795,16 +903,19 @@ def main():
     ap.add_argument("--scale", choices=["small", "large"], default="small")
     ap.add_argument("--out", default=os.path.join(HERE, "failures"))
     ap.add_argument("--max-report", type=int, default=15)
+    ap.add_argument("--persist", action="store_true", help="run the data modification phase against a file that is reopened (clean exit or SIGKILL) and checkpointed between small chunks")
     a = ap.parse_args()
     lo, hi = [int(x) for x in a.seeds.split(":")]
     st = Stats()
     os.makedirs(a.out, exist_ok=True)
     for seed in range(lo, hi):
         try:
-            run_seed(seed, a.qe, st, a.scale, a.queries, a.out)
+            run_seed(seed, a.qe, st, a.scale, a.queries, a.out, a.persist)
         except Exception as e:  # harness or process failure is itself a failure
             st.divergences.append((seed, "<harness>", "%s: %s" % (type(e).__name__, e), []))
     print("seeds %d..%d scale=%s: %d statements, %d compared equal-or-diverged, %d both errored, %d resource-limited, %d dml" % (lo, hi, a.scale, st.queries, st.compared, st.both_error, st.resource, st.dml))
+    if a.persist:
+        print("persistent runs (file database reopened, killed and checkpointed between chunks): %d" % st.persist_runs)
     print("unsupported (qe answered UNSUPPORTED to SQL that SQLite accepts): %d" % sum(st.unsupported.values()))
     for m, n in st.unsupported.most_common(10):
         print("   %4d  %s" % (n, m))

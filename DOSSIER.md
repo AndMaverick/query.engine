@@ -32,8 +32,12 @@ test functions: 24 unit, 79 integration, 6 Python client tests
 ```
 
 ## 4. Tests and methodology
-`cargo test -j1`: 103 Rust tests (24 unit, 79 integration) plus 6 Python client tests that run
-inside the network test, 0 failures. SQLite differential evidence beyond the 2 wrapped tests: seeds
+`cargo test -j1`: 103 Rust tests at the closeout; after the Round IV independent review 112 Rust
+tests (24 unit, 88 integration) plus 6 Python client tests that run
+inside the network test, 0 failures. The Round IV review (docs/REVIEW.md) added a `--persist` differential
+mode (SIGKILL, reopen, forced checkpoints; 300 seeds, 0 divergences) and found no wrong query results.
+The size table in section 3 and the coverage in section 5 are from the closeout commit and were NOT
+remeasured after the review. SQLite differential evidence beyond the 2 wrapped tests: seeds
 2000:2120 (24,675 statements), 5000:5600 (123,360 statements) and 3000:3012 at large scale
 (2,233 statements) all gave 0 divergences in Round III; `cargo test` runs seeds 0:12 and one large
 seed. Clippy: no warnings (`cargo clippy --all-targets`). Documentation link check: ok (25 files).
@@ -46,7 +50,7 @@ Per file table: docs/coverage/summary.txt. Branch coverage is not measured: it n
 compiler. The CLI interactive prompt, the Docker image and the CI workflow are not exercised.
 
 ## 6. Benchmarks
-Full 500,000 row run (`tools/measure.sh`), 2 vCPU Intel Xeon 2.10 GHz virtual machine, 7.7 GB RAM,
+Full 500,000 row run (`tools/measure.sh`), 2 vCPU Intel Xeon 2.10 GHz virtual machine, 7.8 GiB RAM,
 ext4 on a virtual disk, Linux 6, load average 1.30 at start (3.21 over 5 minutes, shared host);
 results are single runs: bulk load 53,000 rows/s in one transaction; scans 2.8 to 6.3 M rows/s;
 hash join of 500,000 x 10,000 rows with aggregation 195 ms; full sort 610 ms (565 ms under an 8 MB
@@ -63,7 +67,7 @@ aggregate spill level accumulation, NULL-key rows lost in hash join build), a pa
 overflow found by fuzzing, a catalog cache keyed by a counter that checkpoints restart (lost
 index definition, duplicate automatic row ids under concurrent writers), and savepoint cost
 proportional to transaction size. Each has a regression test that fails without the fix.
-In Round IV Clippy reported warnings in every target (library, binaries, tests, benchmark),
+In the Round IV independent review (docs/REVIEW.md) six further defects were fixed: a recovery rule that refused to open after a torn final commit, COMMIT with an open result set discarding the transaction, a server memory ceiling bypass inside one request, unauthenticated connections holding slots for 600 s, two measure.sh faults and a failed automatic checkpoint reported as a failed commit. In Round IV Clippy reported warnings in every target (library, binaries, tests, benchmark),
 all fixed or locally allowed with a reason; the MSRV declaration was corrected from 1.85 to 1.89.
 
 ## 8. Security verification
@@ -103,6 +107,7 @@ online backup or file format migration; Linux x86_64 only; branch coverage not m
 Dockerfile and CI workflow have never been run.
 
 ## 12. Environment limits of this closeout
+- The independent review ended early (usage limit): coverage, size table and a benchmark reproducibility comparison were not redone; see docs/REVIEW.md, section on items not reached.
 - No Docker daemon: the image was never built or run.
 - No CI service: the workflow never ran; its commands were run locally except `docker build`.
 - Advisory database unreachable: see section 8.

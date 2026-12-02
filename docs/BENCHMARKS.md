@@ -109,8 +109,9 @@ process peak resident set 271.9 MiB, load average at end 1.35 2.62 2.86, total w
 ```
 
 ## Reading the results
-- Scan and aggregate throughput is 2 to 6 million input rows per second per core (single
-  threaded execution). The optimizer chose the hash join for facts x dims; the merge join costs
+- Scan and aggregate throughput is 1.4 to 6.3 million input rows per second per core (single
+  threaded execution; the 1.4 million is the DISTINCT over 487,793 groups, plain scans and
+  GROUP BY with few groups run at 2.8 to 6.3 million). The optimizer chose the hash join for facts x dims; the merge join costs
   about 2.7 times as much on this data because it must sort the large side, and the chosen plan
   ("auto") was within noise of the forced hash join.
 - Sorting 500,000 rows takes about 0.6 s in memory and the same under an 8 MB budget (27 MB

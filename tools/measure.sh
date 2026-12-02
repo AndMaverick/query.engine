@@ -31,6 +31,7 @@ for a in "$@"; do
 done
 res="${QE_MEASURE_OUT_DIR:-bench/results}"
 mkdir -p "$res" || exit 2
+res=$(cd "$res" && pwd) || exit 2   # absolute, so QE_MEASURE_OUT_DIR may be relative or absolute
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 out="$res/measurement-$stamp.txt"
 : > "$out"
@@ -74,13 +75,14 @@ fi
 
 if [ "$bench" = 1 ]; then
   if [ "$quick" = 1 ]; then export QE_BENCH_QUICK=1; fi
-  export QE_BENCH_OUT="$PWD/$res/bench-$stamp.json"
+  export QE_BENCH_OUT="$res/bench-$stamp.json"
   if [ -n "${QE_MEASURE_BENCH_CMD:-}" ]; then
     step "benchmark" bash -c "$QE_MEASURE_BENCH_CMD"
   else
     step "benchmark: cargo bench" cargo bench -j1 --bench qe_bench
   fi
-  if [ -f "$QE_BENCH_OUT" ] && [ "$failed" = 0 ]; then
+  # latest.json is the record of the full size run; a --quick smoke run must not replace it.
+  if [ -f "$QE_BENCH_OUT" ] && [ "$failed" = 0 ] && [ "$quick" = 0 ]; then
     cp "$QE_BENCH_OUT" "$res/latest.json" || failed=1
   fi
 fi

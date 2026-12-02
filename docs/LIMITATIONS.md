@@ -69,6 +69,8 @@ SQLite differential harness counts the statements it cannot compare.
 * A transaction may dirty at most 65536 pages (256 MiB); larger transactions fail with
   `RESOURCE` and must be committed in batches.
 * Page checksums detect corruption; there is no repair tool beyond restoring a backup.
+* Recovery cannot tell a torn final commit from bit rot inside the final, newest commit of the log: both are dropped (the commit was either never acknowledged or is the newest one). Damage followed by a later commit is reported as `CORRUPTION`.
+* A failed automatic checkpoint (disk full, I/O error) is not reported by the COMMIT that triggered it; it is counted in `PRAGMA stats` as `checkpoint_failures` and retried by the next commit.
 
 ## Network server
 * No encryption. Use loopback, an SSH tunnel, a VPN or a TLS terminating proxy.

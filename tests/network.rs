@@ -386,3 +386,66 @@ fn python_client_against_the_server_binary() {
     assert!(out.status.success(), "python client tests failed:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     eprintln!("{}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or(""));
 }
+
+/// The ceiling on `memory_limit` used to be applied after a whole request, so a script that
+/// raised the limit and then ran its heavy statement in the same request ran unclamped.
+#[test]
+fn memory_ceiling_holds_inside_one_script_request() {
+    let dir = TempDir::new("net-ceiling-script");
+    let mut sc = cfg(None);
+    sc.max_memory_limit = 8 << 20;
+    let (_db, s) = start(&dir, sc);
+    let mut a = Client::connect(s.local_addr(), None).unwrap();
+    let res = a.script("SET memory_limit = '64gb'; PRAGMA settings").unwrap();
+    let rows = res[1].rows();
+    let ml = rows.iter().find(|r| r[0] == Value::text("memory_limit")).unwrap();
+    assert_eq!(ml[1], Value::text(&(8usize << 20).to_string()), "a statement later in the same request saw an unclamped memory limit");
+    s.stop();
+}
+
+/// An unauthenticated connection used to be allowed the full idle timeout (600 s) and the full
+/// request line limit (16 MiB), so a handful of anonymous sockets could hold every connection
+/// slot. It now gets a short authentication deadline and a small line limit.
+#[test]
+fn unauthenticated_connections_are_cut_off_quickly_and_cheaply() {
+    let dir = TempDir::new("net-preauth");
+    let mut sc = cfg(Some(TOKEN));
+    sc.auth_timeout = Duration::from_millis(400);
+    let (_db, s) = start(&dir, sc);
+    // 1. silence
+    let raw = TcpStream::connect(s.local_addr()).unwrap();
+    raw.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut r = BufReader::new(raw.try_clone().unwrap());
+    let mut hello = String::new();
+    r.read_line(&mut hello).unwrap();
+    let t = Instant::now();
+    let mut next = String::new();
+    let n = r.read_line(&mut next).unwrap_or(0);
+    assert!(t.elapsed() < Duration::from_secs(3), "server kept a silent unauthenticated connection for {:?}", t.elapsed());
+    assert!(n == 0 || next.contains("AUTH"), "unexpected reply {next}");
+    // 2. dribbling bytes without a newline does not extend the deadline
+    let mut raw2 = TcpStream::connect(s.local_addr()).unwrap();
+    raw2.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut r2 = BufReader::new(raw2.try_clone().unwrap());
+    let mut h2 = String::new();
+    r2.read_line(&mut h2).unwrap();
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(3) {
+        if raw2.write_all(b" ").is_err() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(t.elapsed() < Duration::from_secs(3), "server kept a dribbling unauthenticated connection open");
+    // 3. a large pre-auth line is refused
+    let mut raw3 = TcpStream::connect(s.local_addr()).unwrap();
+    raw3.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut r3 = BufReader::new(raw3.try_clone().unwrap());
+    let mut h3 = String::new();
+    r3.read_line(&mut h3).unwrap();
+    let _ = raw3.write_all("a".repeat(200_000).as_bytes());
+    let mut resp = String::new();
+    r3.read_line(&mut resp).unwrap();
+    assert!(resp.contains("PROTOCOL"), "{resp}");
+    s.stop();
+}
