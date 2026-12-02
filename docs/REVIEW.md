@@ -78,9 +78,9 @@ All corrected in this review; each regression test was run and seen to fail befo
 This review stopped early on a usage limit. Not done:
 * Coverage was NOT remeasured after the Round IV review changes (the figure in DOSSIER.md is
   from the closeout commit `6bb56c7`).
-* No exhaustive reading of the executors (`exec/join.rs`, `exec/agg.rs`, `exec/window.rs`,
-  `exec/sort.rs`) or the planner/cost model: spill and optimizer correctness rest on the
-  differential and adversarial runs listed above, not on a line by line review.
+* The executors (`exec/join.rs`, `exec/agg.rs`, `exec/window.rs`, `exec/sort.rs`) and the cost
+  model were read in the final acceptance review below; the rest of the planner and optimizer
+  were not read line by line, and rest on the differential and adversarial runs listed above.
 * Differential runs with `--persist` at large scale covered 4 seeds only; no run with more than
   one SIGKILL inside a single transaction chunk beyond the generated mix.
 * The quick benchmark rerun for reproducibility was started but not evaluated against the
@@ -93,6 +93,94 @@ This review stopped early on a usage limit. Not done:
 Follow-up after the review (not part of the independent review): coverage was remeasured at
 `4fbe988` (lines 91.87 percent, functions 90.77, regions 89.68; docs/coverage/summary.txt), and
 extra differential seeds were run with 0 divergences; see docs/EVOLUTION.md, section 5.
+
+## Final acceptance review of executors and cost model
+This section completes the item listed above as "No exhaustive reading of the executors or the
+planner/cost model". It was written at the final acceptance run on the commit that follows
+`21296db`, under a short time box, so its coverage is stated exactly.
+
+What was read, in full, line by line: `src/exec/agg.rs` (hash aggregation, DISTINCT aggregates, DISTINCT,
+set operations), `src/exec/join.rs` (hash join with partition spilling, sort merge join,
+block nested loop join), `src/exec/window.rs`, `src/exec/sort.rs` (external merge sort, top-N)
+and `src/plan/cost.rs` (selectivity, join cardinality, sort cost). From `src/plan/planner.rs`
+only the `Limit`/top-N branch (about lines 196 to 215) and the `window` function (about lines
+254 to 292) were read.
+
+What was NOT read: the rest of `planner.rs`, `optimizer.rs`, `binder.rs`, `eval.rs`,
+`exec/mod.rs`, `exec/memory.rs`, `exec/scan.rs` and `exec/misc.rs`. Nothing is claimed about
+them beyond the earlier differential and adversarial runs.
+
+Method: reading for NULL handling, empty inputs, duplicate keys, outer and semi/anti join
+semantics, integer and floating point overflow, DISTINCT aggregates, window frames, sort
+stability, spill file cleanup, memory accounting and cost estimate arithmetic; then a run of 48
+hand written queries on NULL heavy data (399 and 299 rows, plus an empty table) against SQLite in
+ten configurations (default, `join_algo` hash, merge and nested_loop, `memory_limit` 200kb
+and 64kb, each join algorithm at 64kb, and `optimizer=false`): inner, left, right and full
+joins with equality, composite, residual and non-equi conditions; IN, NOT IN, EXISTS and NOT
+EXISTS against tables with NULLs and an empty table; grouped and ungrouped aggregates including
+DISTINCT ones on empty input; DISTINCT; UNION, INTERSECT and EXCEPT; window ranking, offset,
+frame and NTILE functions with NULL partition and order keys; NULLS FIRST and LAST ordering;
+LIMIT with OFFSET. Result: no row differences. The only non-matching outcomes were `RESOURCE`
+errors for window partitions that do not fit the 200kb and 64kb budgets, which is the documented
+limitation (the INTERSECT ALL and EXCEPT ALL queries have no SQLite reference and were not
+compared). The query corpus was a throwaway script and is not kept in the repository.
+
+### Defects found
+| Id | Severity | Cause and evidence |
+| --- | --- | --- |
+| R5-1 | low | `ROWS` window frame offsets were added to the row index with plain `i64` arithmetic. An offset near `i64::MAX` (for example `ROWS BETWEEN CURRENT ROW AND 9223372036854775807 FOLLOWING`) panicked when overflow checks are on and wrapped to a negative bound otherwise, so frames came back empty or wrong (release build: `sum` NULL for every row where 100, 90, 70, 40 were expected; `1 FOLLOWING AND 9223372036854775807 FOLLOWING` returned count 0 for every row). Fixed in `exec/window.rs` `frame_of` with saturating arithmetic. |
+
+Regression test: `tests/review_final.rs` `rows_frame_with_a_huge_offset_does_not_overflow`. It was
+run before the change and failed (panic `attempt to add with overflow` at `window.rs:142`), and
+passes after it.
+
+### Limitations confirmed and left as they are (documented, not fixed)
+* Join fan-out is not charged to the memory budget. The nested loop join builds all pairs for one
+  left batch before emitting them, and the hash join builds all pairs of one probe batch, so
+  memory is about batch size times the matching rows on the other side. Measured with
+  `memory_limit=1mb`, `join_algo=nested_loop`, 6,000 by 6,000 rows (`a.id >= 0`): the
+  statement completed (36,000,000 pairs counted) while `peak_memory_bytes` reported 176 and the
+  process resident set reached about 150 MB. A correct bound needs a resumable join cursor, which
+  is a redesign, not a minimal fix. Recorded in docs/LIMITATIONS.md.
+* `SUM` and `AVG` of REAL values whose running sum overflows to infinity return NULL (the engine
+  maps every non finite REAL to NULL, `Value::real`), even when later values would bring the sum
+  back into range; SQLite returns an infinity in that case. Consistent with how scalar REAL
+  overflow behaves in this engine.
+* An integer `SUM` that overflows transiently raises `integer overflow` even if a different
+  input order would have stayed in range; with DISTINCT the order is sorted, otherwise it is
+  the scan order.
+* `ORDER BY` is stable only when the sort did not spill. After spilling, intermediate merge passes
+  put the merged run after later runs, so rows with equal keys may come out in a different
+  order than with an in memory sort, and `ORDER BY ... LIMIT` may then pick different rows among
+  ties. SQL does not define the order of ties; no test depends on it.
+
+### Areas with no defect found (within what was read)
+* Aggregation: empty input (ungrouped yields one row, grouped none), NULL handling in COUNT, SUM,
+  AVG, MIN, MAX, DISTINCT aggregates and group keys (NULLs group together), the spill rule (a key
+  already in memory stays in memory, a new key goes to a partition, so no key is split between
+  memory and a partition), recursion limit, set operation arithmetic for UNION, INTERSECT and
+  EXCEPT with and without ALL, and the empty `SideLeft`/`SideRight` accumulators.
+* Hash join: NULL keys never match; a NULL keyed build row owed to the join is emitted exactly once
+  in memory and in partitioned mode, the row that failed to fit is repartitioned, probe rows with
+  NULL keys land in partition 0 and are emitted as unmatched; repartition levels differ from the
+  initial level; semi and anti with residual conditions; build left and build right variants.
+* Merge join: NULL containing multi column keys, groups of equal keys, residuals with outer,
+  semi and anti kinds, final flush ordering of the output buffer.
+* Nested loop join: empty right input, right and full join matched bitmap, right side spilled to a
+  run file, semi and anti early skipping.
+* Window: peer groups, RANK and DENSE_RANK, NTILE bucket arithmetic (more buckets than rows
+  included), LAG and LEAD with huge offsets, empty frames, growing frame incremental path
+  (end bound is monotonic for every `ROWS` and `RANGE` end), partition boundaries with NULL keys,
+  planner grouping of window calls by identical partition and order.
+* Sort and top-N: NULL placement per key, DESC with NULLS FIRST or LAST, run fan-in, run files kept
+  alive while merged, `LIMIT 0` and offset beyond the input.
+* Spill file cleanup: `Drop` on `SpillDir`, `SpillWriter` and `SpillRun` removes files, covered by
+  `tests/spill.rs` (`leftovers` checks after success, error and dropped result sets).
+* Cost model (`cost.rs`): every division has a positive denominator (`max(1.0)`, `max(1e-9)`),
+  selectivities are clamped to 0..1, row estimates are `f64` so products cannot overflow an
+  integer, `log2` arguments are at least 2. Estimates can be inaccurate; none can panic from the
+  code read. Whether the column index in `selectivity` is always in range depends on the
+  planner call sites, which were not read.
 
 ## Unexecuted checks
 * `cargo audit`: advisory database unreachable (HTTP 403 through the sandbox proxy); no

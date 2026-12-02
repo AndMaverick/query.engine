@@ -130,18 +130,21 @@ fn eval_call(c: &WindowCall, b: &Batch, n: usize) -> Result<Vec<Value>> {
         let f = &c.frame;
         let (s, e): (i64, i64) = match f.unit {
             FrameUnit::Rows => {
+                // Offsets can be as large as i64::MAX: saturate instead of overflowing.
+                let off = |k: u64| -> i64 { k.min(i64::MAX as u64) as i64 };
+                let ii = i as i64;
                 let s = match f.start {
                     FrameBound::UnboundedPreceding => 0,
-                    FrameBound::Preceding(k) => i as i64 - k as i64,
-                    FrameBound::CurrentRow => i as i64,
-                    FrameBound::Following(k) => i as i64 + k as i64,
+                    FrameBound::Preceding(k) => ii.saturating_sub(off(k)),
+                    FrameBound::CurrentRow => ii,
+                    FrameBound::Following(k) => ii.saturating_add(off(k)),
                     FrameBound::UnboundedFollowing => n as i64,
                 };
                 let e = match f.end {
                     FrameBound::UnboundedFollowing => n as i64,
-                    FrameBound::Following(k) => i as i64 + k as i64 + 1,
-                    FrameBound::CurrentRow => i as i64 + 1,
-                    FrameBound::Preceding(k) => i as i64 - k as i64 + 1,
+                    FrameBound::Following(k) => ii.saturating_add(off(k)).saturating_add(1),
+                    FrameBound::CurrentRow => ii + 1,
+                    FrameBound::Preceding(k) => ii.saturating_sub(off(k)).saturating_add(1),
                     FrameBound::UnboundedPreceding => 0,
                 };
                 (s, e)

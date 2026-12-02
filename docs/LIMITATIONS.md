@@ -45,6 +45,12 @@ SQLite differential harness counts the statements it cannot compare.
 * Memory accounting is an estimate of row sizes charged by each operator. It is not an
   allocator limit and not a guarantee on process resident memory. Tests assert peaks stay
   within 3 times the budget; they do not prove a bound.
+* The pairs a join produces for one input batch are not charged to the memory budget: the nested
+  loop join holds every pair of one left batch and the hash join every pair of one probe batch
+  before emitting them. A join with a large fan-out (a cross join of two large tables, or one
+  key repeated many times on both sides) can use far more memory than `memory_limit` says
+  (measured: 6,000 by 6,000 rows under a 1 MB limit, peak accounted 176 bytes, about 150 MB
+  resident).
 * `ORDER BY ... LIMIT n` uses a bounded top-N heap only when the planner estimates it fits
   in half the budget; its memory is not tracked.
 

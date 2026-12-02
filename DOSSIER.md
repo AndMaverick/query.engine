@@ -107,7 +107,7 @@ online backup or file format migration; Linux x86_64 only; branch coverage not m
 Dockerfile and CI workflow have never been run.
 
 ## 12. Environment limits of this closeout
-- The independent review ended early (usage limit): the size table and a benchmark reproducibility comparison were not redone; coverage was remeasured afterwards (section 5). The executors, planner and cost model were not read line by line. See docs/REVIEW.md, section on items not reached.
+- The independent review ended early (usage limit): the size table was not redone; coverage was remeasured afterwards (section 5). A final acceptance review then read `exec/agg.rs`, `exec/join.rs`, `exec/window.rs`, `exec/sort.rs` and `plan/cost.rs` in full, and two branches of `plan/planner.rs`; the rest of the planner, the optimizer, binder and evaluator were not read line by line (docs/REVIEW.md, 'Final acceptance review of executors and cost model'). It found and fixed one low severity defect (R5-1) and confirmed that join fan-out memory is not charged to the memory budget (docs/LIMITATIONS.md). Final acceptance suite: 115 Rust tests passing, Clippy clean; coverage was not remeasured after it, the figures above are those of `4fbe988`.
 - Later verification (docs/EVOLUTION.md, section 5): differential runs on new seeds (7000:7100 small, 20,625 statements; 7500:7506 large, 1,106; `--persist` 9000:9020, 4,170) gave 0 divergences; a database and log written by an earlier commit (`481128a`) open and read correctly with the current build (`tests/legacy_format.rs`).
 - No Docker daemon: the image was never built or run.
 - No CI service: the workflow never ran; its commands were run locally except `docker build`.

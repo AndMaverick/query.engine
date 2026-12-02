@@ -108,6 +108,49 @@ recovery after abort, 5000 commits           WAL   203.3 MiB  recovery (open)   
 process peak resident set 271.9 MiB, load average at end 1.35 2.62 2.86, total wall time 75.2 s
 ```
 
+## Final acceptance rerun (2026-12-02)
+One more full 500,000 row run with `tools/measure.sh --no-tests`, on commit `21296db` plus the
+window frame fix in the working tree (the fix does not touch any benchmarked path except
+that the window query now computes frame bounds with saturating arithmetic). Raw records:
+`bench/results/measurement-20261202T093535Z.txt` and `bench/results/bench-20261202T093535Z.json`.
+`bench/results/latest.json` was restored to the 04:39 record described above, so that the
+description in this document stays true. Environment: same 2 vCPU virtual machine; load average
+at start 1.79 1.17 0.53 and at end 3.16 1.71 0.79, because another agent ran test suites on the
+same CPUs during the run (the 04:39 run started at 1.30 and ended at 1.35 on the 1 minute
+average). Total wall time 91.9 s against 75.2 s.
+
+Median ms, recorded run against this run (ratio above 1 means slower now):
+
+| Query | 04:39 | 09:35 | Ratio |
+| --- | --- | --- | --- |
+| scan: count(*) | 79.54 | 85.77 | 1.08 |
+| scan+filter+agg | 85.49 | 96.95 | 1.13 |
+| scan: LIKE on text | 180.45 | 226.99 | 1.26 |
+| group by g (1000 groups) | 126.96 | 190.06 | 1.50 |
+| group by k | 142.00 | 145.20 | 1.02 |
+| distinct g,k | 357.70 | 318.91 | 0.89 |
+| top-N: ORDER BY v DESC LIMIT 100 | 167.18 | 219.93 | 1.32 |
+| sort: ORDER BY s (full) | 610.04 | 541.86 | 0.89 |
+| window: row_number() over (partition by g) | 541.13 | 601.40 | 1.11 |
+| join, hash | 194.52 | 276.93 | 1.42 |
+| join, merge | 517.16 | 599.18 | 1.16 |
+| join, nested loop (2000 facts x dims) | 915.91 | 1436.13 | 1.57 |
+| join, 3 way with filter | 223.91 | 359.34 | 1.60 |
+| spill: ORDER BY s under 8mb | 564.84 | 645.75 | 1.14 |
+| spill: group by id under 8mb | 389.87 | 407.61 | 1.05 |
+| spill: self hash join under 8mb | 610.06 | 653.73 | 1.07 |
+
+Writes: bulk load 9,419 ms against 12,043 ms; autocommit insert with fsync on 3,291 against 2,476
+commits/s; batched 1,000 row transactions with fsync on 64,771 against 47,077 rows/s; fsync off
+37,493 against 27,420 commits/s. Recovery after 5,000 commits: 511.6 ms to open (WAL 203.3 MiB);
+peak resident set 276.1 MiB against 271.9 MiB.
+
+Reading: 23 of the 26 compared figures (latency and throughput) are worse in this run (up to 1.6 times) and 3 are better (distinct, full sort, secondary index range scan). The
+run was made while another process kept the two CPUs busy, so the slowdown is consistent
+with contention but is not proven to be caused by it; no query was rerun in isolation, so this
+run cannot show whether any real regression exists. The recorded 04:39 figures remain the
+reference, and neither run supports a claim about other hardware.
+
 ## Reading the results
 - Scan and aggregate throughput is 1.4 to 6.3 million input rows per second per core (single
   threaded execution; the 1.4 million is the DISTINCT over 487,793 groups, plain scans and
