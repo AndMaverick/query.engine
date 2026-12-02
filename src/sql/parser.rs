@@ -598,7 +598,7 @@ impl Parser {
                 break;
             }
         }
-        let from = if self.accept_kw("FROM") { Some(self.from_clause()?) } else { None };
+        let from = if self.accept_kw("FROM") { Some(self.parse_from()?) } else { None };
         let filter = if self.accept_kw("WHERE") { Some(self.expr()?) } else { None };
         let mut group_by = vec![];
         if self.accept_kw("GROUP") {
@@ -648,7 +648,7 @@ impl Parser {
         }
     }
 
-    fn from_clause(&mut self) -> Result<FromItem> {
+    fn parse_from(&mut self) -> Result<FromItem> {
         let base = self.chain;
         let mut left = self.table_factor()?;
         loop {
@@ -709,7 +709,7 @@ impl Parser {
                 let alias = self.ident().or_else(|_| self.err("a subquery in FROM needs an alias"))?;
                 return Ok(FromItem::Subquery { query: Box::new(q), alias });
             }
-            let inner = self.from_clause()?;
+            let inner = self.parse_from()?;
             self.expect_sym(")")?;
             return Ok(inner);
         }
@@ -1035,8 +1035,8 @@ impl Parser {
 
     fn column_or_call(&mut self) -> Result<Expr> {
         // Function call: word '('
-        if let Tok::Word(w, u) = self.cur().tok.clone() {
-            if matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::Sym("("))) && !RESERVED.contains(&u.as_str()) {
+        if let Tok::Word(w, u) = self.cur().tok.clone()
+            && matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::Sym("("))) && !RESERVED.contains(&u.as_str()) {
                 self.bump();
                 self.bump();
                 let name = w.to_ascii_lowercase();
@@ -1057,7 +1057,6 @@ impl Parser {
                 let over = if self.accept_kw("OVER") { Some(self.window_spec()?) } else { None };
                 return Ok(Expr::Function { name, args, distinct, star, over });
             }
-        }
         let mut parts = vec![self.ident()?];
         while self.peek_sym(".") {
             self.bump();

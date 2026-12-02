@@ -298,7 +298,7 @@ pub fn apply_scalar(f: ScalarFn, a: &[Value]) -> Result<Value> {
     })
 }
 
-fn sub_result<'a>(s: &'a SubqueryExpr) -> Result<&'a SubResult> {
+fn sub_result(s: &SubqueryExpr) -> Result<&SubResult> {
     s.cell.get().ok_or_else(|| Error::Runtime("subquery used before it was evaluated".into()))
 }
 
@@ -445,7 +445,8 @@ pub fn eval_batch(e: &Expr, b: &Batch) -> Result<Vec<Value>> {
         Expr::OuterRef(_) => Err(Error::unsupported("correlated subquery reference could not be removed by the optimizer")),
         Expr::Not(x) => eval_batch(x, b)?.iter().map(|v| Ok(from_truth(truth(v)?.map(|t| !t)))).collect(),
         Expr::Neg(_) | Expr::Cast { .. } | Expr::IsNull { .. } | Expr::Like { .. } => {
-            let (x, f): (&Expr, Box<dyn Fn(Value) -> Result<Value>>) = match e {
+            type ValueFn = Box<dyn Fn(Value) -> Result<Value>>;
+            let (x, f): (&Expr, ValueFn) = match e {
                 Expr::Neg(x) => (x, Box::new(|v| eval(&Expr::Neg(Box::new(Expr::Literal(v))), &[]))),
                 Expr::Cast { expr, to } => {
                     let to = *to;
@@ -653,8 +654,8 @@ mod tests {
         );
         let b = Batch::from_rows(vec![vec![Value::Int(0)], vec![Value::Int(2)], vec![Value::Int(20)], vec![Value::Null]], 1);
         let v = eval_batch(&e, &b).unwrap();
-        for i in 0..b.len {
-            assert_eq!(v[i], eval(&e, &b.row(i)).unwrap());
+        for (i, got) in v.iter().enumerate() {
+            assert_eq!(got, &eval(&e, &b.row(i)).unwrap());
         }
         assert_eq!(v[0], Value::Bool(false));
         assert_eq!(v[1], Value::Bool(true));

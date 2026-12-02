@@ -127,8 +127,8 @@ fn update(acc: &mut Acc, s: &Spec, v: &Value) -> Result<()> {
                 *n += 1;
             }
         }
-        (Acc::Best(best), kind) => {
-            if !v.is_null() {
+        (Acc::Best(best), kind)
+            if !v.is_null() => {
                 let replace = match best {
                     None => true,
                     Some(b) => {
@@ -140,7 +140,6 @@ fn update(acc: &mut Acc, s: &Spec, v: &Value) -> Result<()> {
                     *best = Some(v.clone());
                 }
             }
-        }
         _ => {}
     }
     Ok(())
@@ -328,11 +327,10 @@ impl AggStream {
             if out.len() >= max {
                 return Ok(out);
             }
-            if self.groups.len() == 0 {
-                if let Some(r) = self.res.as_mut() {
+            if self.groups.len() == 0
+                && let Some(r) = self.res.as_mut() {
                     r.shrink_all();
                 }
-            }
             let Some((run, level)) = self.pending.pop() else { return Ok(out) };
             self.ctx.check_deadline()?;
             let mut sub = Aggregator::new(self.g, self.specs.clone(), self.ctx.clone(), level);

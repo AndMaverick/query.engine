@@ -89,11 +89,10 @@ impl LimitOp {
 impl Operator for LimitOp {
     fn next(&mut self) -> Result<Option<Batch>> {
         loop {
-            if let Some(l) = self.limit {
-                if self.emitted >= l {
+            if let Some(l) = self.limit
+                && self.emitted >= l {
                     return Ok(None);
                 }
-            }
             let Some(mut b) = self.input.next()? else { return Ok(None) };
             if self.skip > 0 {
                 if (b.len as u64) <= self.skip {

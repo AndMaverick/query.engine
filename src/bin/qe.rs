@@ -137,7 +137,7 @@ fn print_rows(mut rs: ResultSet, fmt: Format, out: &mut impl Write) -> Result<u6
         }
         Format::Csv | Format::Tsv => {
             let sep = if fmt == Format::Csv { ',' } else { '\t' };
-            let esc = |s: &str| if fmt == Format::Csv { csv_field(s, sep) } else { s.replace('\t', " ").replace('\n', " ") };
+            let esc = |s: &str| if fmt == Format::Csv { csv_field(s, sep) } else { s.replace(['\t', '\n'], " ") };
             writeln!(out, "{}", names.iter().map(|n| esc(n)).collect::<Vec<_>>().join(&sep.to_string())).map_err(Error::Io)?;
             let mut n = 0;
             while let Some(b) = rs.next_batch()? {
@@ -331,7 +331,7 @@ fn repl(conn: &mut Connection, o: &mut Opts) {
             continue;
         }
         buf.push_str(&line);
-        if buf.trim_end().ends_with(';') && split_statements(&buf).len() >= 1 && !in_open_quote(&buf) {
+        if buf.trim_end().ends_with(';') && !split_statements(&buf).is_empty() && !in_open_quote(&buf) {
             let sql = std::mem::take(&mut buf);
             run_script(conn, &sql, o);
         }

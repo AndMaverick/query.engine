@@ -190,9 +190,9 @@ pub fn format_real(r: f64) -> String {
 fn real_to_int(r: f64) -> i64 {
     if r.is_nan() {
         0
-    } else if r >= 9.223372036854775807e18 {
+    } else if r >= 9.223_372_036_854_776e18 {
         i64::MAX
-    } else if r <= -9.223372036854775808e18 {
+    } else if r <= -9.223_372_036_854_776e18 {
         i64::MIN
     } else {
         r as i64
@@ -203,10 +203,10 @@ fn cmp_int_real(i: i64, r: f64) -> Ordering {
     if r.is_nan() {
         return Ordering::Greater;
     }
-    if r >= 9.223372036854775807e18 {
+    if r >= 9.223_372_036_854_776e18 {
         return Ordering::Less;
     }
-    if r < -9.223372036854775808e18 {
+    if r < -9.223_372_036_854_776e18 {
         return Ordering::Greater;
     }
     let t = r.trunc();

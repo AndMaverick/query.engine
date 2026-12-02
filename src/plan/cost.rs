@@ -102,11 +102,10 @@ fn eq_sel(c: &ColEst, v: &Value) -> f64 {
             return (*n as f64 / srows).min(1.0);
         }
         // outside the observed range
-        if let (Some(lo), Some(hi)) = (&s.min, &s.max) {
-            if v.total_cmp(lo) == Ordering::Less || v.total_cmp(hi) == Ordering::Greater {
+        if let (Some(lo), Some(hi)) = (&s.min, &s.max)
+            && (v.total_cmp(lo) == Ordering::Less || v.total_cmp(hi) == Ordering::Greater) {
                 return 0.0;
             }
-        }
         let mcv_frac: f64 = s.mcv.iter().map(|(_, n)| *n as f64).sum::<f64>() / srows;
         let rest_ndv = (c.ndv - s.mcv.len() as f64).max(1.0);
         return ((1.0 - c.null_frac - mcv_frac).max(0.0) / rest_ndv).clamp(0.0, 1.0);

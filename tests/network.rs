@@ -265,7 +265,7 @@ fn many_clients_write_and_read_concurrently() {
                     c.execute("INSERT INTO t (w, n) VALUES (?, ?)", &[Value::Int(w), Value::Int(w * 100 + i)]).unwrap();
                     if i % 10 == 0 {
                         let n = int(&c.query("SELECT count(*) FROM t", &[]).unwrap()[0][0]);
-                        assert!(n >= i + 1);
+                        assert!(n > i);
                     }
                 }
             })

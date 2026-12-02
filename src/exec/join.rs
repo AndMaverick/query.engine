@@ -202,6 +202,7 @@ impl Logic {
                 }
             }
         }
+        #[allow(clippy::needless_range_loop)] // `i` also indexes the batch rows
         for i in 0..n {
             if self.semi_anti {
                 if !self.build_left && ((self.kind == JoinType::Semi) == pmatched[i]) {
@@ -272,11 +273,10 @@ impl HashJoinOp {
     }
 
     fn flush(&mut self, force: bool) {
-        if self.out.full() || (force && self.out.n > 0) {
-            if let Some(b) = self.out.take() {
+        if (self.out.full() || (force && self.out.n > 0))
+            && let Some(b) = self.out.take() {
                 self.ready.push_back(b);
             }
-        }
     }
 
     /// Read the build input; either everything fits (returns a core) or the join switches to partitioned mode.
@@ -507,11 +507,10 @@ impl Side {
     /// True when a current row is available.
     fn peek(&mut self) -> Result<bool> {
         loop {
-            if let Some(b) = &self.batch {
-                if self.pos < b.len {
+            if let Some(b) = &self.batch
+                && self.pos < b.len {
                     return Ok(true);
                 }
-            }
             if self.eof {
                 return Ok(false);
             }
@@ -583,11 +582,10 @@ impl MergeJoinOp {
     }
 
     fn flush(&mut self) {
-        if self.out.full() {
-            if let Some(b) = self.out.take() {
+        if self.out.full()
+            && let Some(b) = self.out.take() {
                 self.ready.push_back(b);
             }
-        }
     }
 
     fn left_unmatched(&mut self, row: Row) {
@@ -899,6 +897,7 @@ impl NestedLoopJoinOp {
         if let Some(b) = emitted.take() {
             self.out.push_batch(&b);
         }
+        #[allow(clippy::needless_range_loop)] // `i` also indexes the batch rows
         for i in 0..l {
             match self.kind {
                 JoinType::Semi if lmatched[i] => self.out.push_row(lb.row(i)),
@@ -907,11 +906,10 @@ impl NestedLoopJoinOp {
                 _ => {}
             }
         }
-        if self.out.n > 0 {
-            if let Some(b) = self.out.take() {
+        if self.out.n > 0
+            && let Some(b) = self.out.take() {
                 self.ready.push_back(b);
             }
-        }
         Ok(())
     }
 

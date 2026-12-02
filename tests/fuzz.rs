@@ -166,7 +166,8 @@ fn pathological_shapes_are_bounded() {
         assert_eq!(r.err().map(|e| e.code()), Some("PARSE"), "op {op:?}");
     }
     // Chains of set operations and joins also stay bounded: an error or a result, never a crash.
-    for n in [20_000usize] {
+    {
+        let n = 20_000usize;
         let u = chain(n, " UNION ALL ", "SELECT 1");
         let r = c.execute(&u).and_then(|o| o.rows());
         assert!(r.is_ok() || ["PARSE", "SEMANTIC", "RESOURCE", "UNSUPPORTED"].contains(&r.as_ref().err().unwrap().code()));

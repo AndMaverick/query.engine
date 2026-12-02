@@ -143,10 +143,13 @@ impl Default for Config {
 
 // ------------------------------------------------------------------------------ database
 
+/// (checkpoint epoch, commit sequence) of the state a cached catalog was loaded from.
+type CatalogKey = (u64, u64);
+
 pub struct Database {
     pager: Arc<Pager>,
     cfg: Config,
-    cat_cache: Mutex<Option<((u64, u64), Arc<Catalog>)>>,
+    cat_cache: Mutex<Option<(CatalogKey, Arc<Catalog>)>>,
     remove_on_drop: Vec<PathBuf>,
     pub queries: AtomicU64,
 }
@@ -190,11 +193,10 @@ impl Database {
     fn catalog_at(&self, version: (u64, u64), view: &dyn PageRead, root: PageId) -> Result<Arc<Catalog>> {
         {
             let g = self.cat_cache.lock().unwrap();
-            if let Some((s, c)) = g.as_ref() {
-                if *s == version {
+            if let Some((s, c)) = g.as_ref()
+                && *s == version {
                     return Ok(c.clone());
                 }
-            }
         }
         let c = Arc::new(Catalog::load(view, root)?);
         *self.cat_cache.lock().unwrap() = Some((version, c.clone()));
@@ -301,13 +303,11 @@ fn cleanup_stale_spill(dir: &Path) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if let Some(rest) = name.strip_prefix("qe-spill-") {
-            if let Some(pid) = rest.split('-').next().and_then(|p| p.parse::<u32>().ok()) {
-                if pid != std::process::id() && !Path::new(&format!("/proc/{pid}")).exists() && Path::new("/proc/self").exists() {
+        if let Some(rest) = name.strip_prefix("qe-spill-")
+            && let Some(pid) = rest.split('-').next().and_then(|p| p.parse::<u32>().ok())
+                && pid != std::process::id() && !Path::new(&format!("/proc/{pid}")).exists() && Path::new("/proc/self").exists() {
                     let _ = std::fs::remove_dir_all(e.path());
                 }
-            }
-        }
     }
 }
 
@@ -372,13 +372,12 @@ impl ResultSet {
 
     pub fn next_row(&mut self) -> Result<Option<Row>> {
         loop {
-            if let Some((b, i)) = &mut self.cur {
-                if *i < b.len {
+            if let Some((b, i)) = &mut self.cur
+                && *i < b.len {
                     let r = b.row(*i);
                     *i += 1;
                     return Ok(Some(r));
                 }
-            }
             match self.next_batch()? {
                 Some(b) => self.cur = Some((b, 0)),
                 None => return Ok(None),

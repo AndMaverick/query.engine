@@ -79,8 +79,8 @@ fn compare_opts(f: &Fixture, sql: &str, ordered: bool, expect_spill: bool, bound
     let (mut b, sb) = run_with(&mut small, sql);
     assert_eq!(a.len(), b.len(), "row count differs for {sql}");
     if !ordered {
-        a.sort_by(|x, y| cmp_rows(x, y));
-        b.sort_by(|x, y| cmp_rows(x, y));
+        a.sort_by(cmp_rows);
+        b.sort_by(cmp_rows);
     }
     for (i, (x, y)) in a.iter().zip(&b).enumerate() {
         assert!(rows_equal(x, y), "row {i} differs for {sql}: {x:?} vs {y:?}");

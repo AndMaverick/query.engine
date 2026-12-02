@@ -121,11 +121,8 @@ fn decorrelate(plan: &LogicalPlan) -> Result<Decorrelated> {
         _ => return Err(unsupported()),
     };
     // Sorting and DISTINCT do not change whether a row exists.
-    loop {
-        match cur {
-            LogicalPlan::Sort { input, .. } | LogicalPlan::Distinct { input } => cur = *input,
-            _ => break,
-        }
+    while let LogicalPlan::Sort { input, .. } | LogicalPlan::Distinct { input } = cur {
+        cur = *input;
     }
     let mut corr = Vec::new();
     let mut rest = Vec::new();
@@ -238,11 +235,10 @@ pub fn simplify_expr(e: Expr) -> Expr {
 
 fn simplify_node(e: Expr) -> Expr {
     // Constant folding.
-    if !matches!(e, Expr::Literal(_) | Expr::Column(_) | Expr::OuterRef(_)) && e.is_constant() {
-        if let Ok(v) = eval::eval(&e, &[]) {
+    if !matches!(e, Expr::Literal(_) | Expr::Column(_) | Expr::OuterRef(_)) && e.is_constant()
+        && let Ok(v) = eval::eval(&e, &[]) {
             return Expr::Literal(v);
         }
-    }
     match e {
         Expr::Not(x) => match *x {
             Expr::Not(inner) => *inner,

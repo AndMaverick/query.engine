@@ -588,13 +588,11 @@ impl<'a> Binder<'a> {
         // In an aggregate query an expression equal to a GROUP BY expression is a group column.
         if cx.agg.is_some() && !matches!(e, A::Literal(_) | A::Param(_)) {
             let is_call = matches!(e, A::Function { name, args, star, over, .. } if over.is_some() || *star || is_agg_name(name, args.len()));
-            if !is_call && !ast_has_agg(e) {
-                if let Ok((pe, ty)) = self.bind_plain(e, cx) {
-                    if let Some(i) = cx.agg.as_ref().unwrap().group_exprs.iter().position(|g| *g == pe) {
+            if !is_call && !ast_has_agg(e)
+                && let Ok((pe, ty)) = self.bind_plain(e, cx)
+                    && let Some(i) = cx.agg.as_ref().unwrap().group_exprs.iter().position(|g| *g == pe) {
                         return Ok((Expr::Column(i), ty));
                     }
-                }
-            }
         }
         match e {
             A::Literal(v) => Ok((Expr::Literal(v.clone()), v.data_type())),
@@ -1057,11 +1055,10 @@ fn resolve_column(cx: &ExprCx, parts: &[String]) -> Result<(Expr, DataType)> {
     if let Some(i) = find(&cx.scope, &cx.hidden)? {
         return Ok((Expr::Column(i), cx.scope[i].ty));
     }
-    if let Some(o) = &cx.outer {
-        if let Some(i) = find(o, &[])? {
+    if let Some(o) = &cx.outer
+        && let Some(i) = find(o, &[])? {
             return Ok((Expr::OuterRef(i), o[i].ty));
         }
-    }
     Err(Error::semantic(format!("unknown column {}", parts.join("."))))
 }
 

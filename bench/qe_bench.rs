@@ -33,7 +33,7 @@ fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
-fn median(v: &mut Vec<f64>) -> f64 {
+fn median(v: &mut [f64]) -> f64 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[v.len() / 2]
 }
@@ -147,6 +147,7 @@ fn load(env: &Env, path: &Path) -> (Arc<Database>, Vec<Json>) {
     (db, out)
 }
 
+#[allow(clippy::vec_init_then_push)] // the pushes are the list of workloads, one per line
 fn queries(env: &Env, db: &Arc<Database>) -> Vec<Json> {
     let mut c = db.connect();
     let n = env.rows;

@@ -175,7 +175,6 @@ impl Operator for ScanOp {
                 continue;
             }
             let mut b = Batch::from_columns(cols, n);
-            let mut ids = ids;
             if let Some(f) = &self.filter {
                 let keep = select_true(f, &b)?;
                 if keep.len() != n {

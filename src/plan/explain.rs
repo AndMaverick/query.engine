@@ -60,8 +60,8 @@ fn render(p: &PhysicalPlan, depth: usize, id: &mut usize, prof: Option<&[OpProfi
         PhysOp::RowidScan { table, alias, projection, filters, lo, hi, .. } => {
             let names = table_names(table, alias);
             let cols: Vec<&str> = projection.iter().map(|&c| table.columns[c].name.as_str()).collect();
-            let rng = |b: &Option<(i64, bool)>, l: bool| b.map(|(v, i)| format!("{}{}{v}", if l { "" } else { "" }, if i { "[=]" } else { "(open)" })).unwrap_or_else(|| "-inf/+inf".into());
-            format!("{} AS {alias} cols=[{}] range lo={} hi={}{}", table.name, cols.join(", "), rng(lo, true), rng(hi, false), if filters.is_empty() { String::new() } else { format!(" filter=[{}]", list(filters, &names)) })
+            let rng = |b: &Option<(i64, bool)>| b.map(|(v, i)| format!("{v}{}", if i { "[=]" } else { "(open)" })).unwrap_or_else(|| "-inf/+inf".into());
+            format!("{} AS {alias} cols=[{}] range lo={} hi={}{}", table.name, cols.join(", "), rng(lo), rng(hi), if filters.is_empty() { String::new() } else { format!(" filter=[{}]", list(filters, &names)) })
         }
         PhysOp::IndexScan { table, alias, index, bounds, projection, filters, .. } => {
             let ix = &table.indexes[*index];

@@ -85,6 +85,9 @@ struct Access {
     matched: f64,
 }
 
+/// An optional rowid bound: (value, inclusive).
+type Bound = Option<(i64, bool)>;
+
 impl Planner<'_> {
     fn budget_rows(&self, schema: &Schema) -> f64 {
         self.cfg.memory_limit as f64 * 0.8 / width_of(schema)
@@ -298,17 +301,15 @@ impl Planner<'_> {
         let seq_cost = table_pages(table) * SEQ_PAGE + rows_total * (CPU_ROW + CPU_EXPR * filters.len() as f64);
         let mut best = Access { op: PhysOp::SeqScan { table: table.clone(), alias: alias.to_string(), projection: projection.to_vec(), filters: filters_px.clone(), rowid }, cost: seq_cost, matched: rows_total };
         if self.cfg.use_indexes && !filters.is_empty() && rows_total > 0.0 {
-            if let Some(a) = self.rowid_access(table, alias, projection, &filters_px, rowid, &all, rows_total) {
-                if a.cost < best.cost {
+            if let Some(a) = self.rowid_access(table, alias, projection, &filters_px, rowid, &all, rows_total)
+                && a.cost < best.cost {
                     best = a;
                 }
-            }
             for (ix, def) in table.indexes.iter().enumerate() {
-                if let Some(a) = self.index_access(table, alias, ix, def, projection, &filters_px, rowid, &all, rows_total) {
-                    if a.cost < best.cost {
+                if let Some(a) = self.index_access(table, alias, ix, def, projection, &filters_px, rowid, &all, rows_total)
+                    && a.cost < best.cost {
                         best = a;
                     }
-                }
             }
         }
         let _ = best.matched;
@@ -323,11 +324,11 @@ impl Planner<'_> {
     #[allow(clippy::too_many_arguments)]
     fn rowid_access(&self, table: &Arc<TableDef>, alias: &str, projection: &[usize], filters: &[Expr], rowid: bool, all: &[ColEst], rows_total: f64) -> Option<Access> {
         let a = table.rowid_alias?;
-        let (mut lo, mut hi): (Option<(i64, bool)>, Option<(i64, bool)>) = (None, None);
+        let (mut lo, mut hi): (Bound, Bound) = (None, None);
         let mut used = Vec::new();
         for f in filters {
-            if let Expr::Binary { op, left, right } = f {
-                if let (Expr::Column(c), Expr::Literal(Value::Int(v))) = (&**left, &**right) {
+            if let Expr::Binary { op, left, right } = f
+                && let (Expr::Column(c), Expr::Literal(Value::Int(v))) = (&**left, &**right) {
                     if *c != a {
                         continue;
                     }
@@ -354,7 +355,6 @@ impl Planner<'_> {
                     }
                     used.push(f.clone());
                 }
-            }
         }
         if used.is_empty() {
             return None;
@@ -514,6 +514,7 @@ impl Planner<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // every argument is a distinct property of the join being built
     fn make_join(&self, l: Planned, r: Planned, kind: JoinType, algo: Algo, keys: Vec<(Expr, Expr)>, residual: Option<Expr>, on: Option<Expr>, schema: Schema, rows: f64, cost: f64) -> Result<PhysicalPlan> {
         let (l, r) = (Box::new(l.p), Box::new(r.p));
         let op = match algo {
@@ -601,8 +602,8 @@ impl Planner<'_> {
             Join { l: u32, r: u32, algo: Algo, keys: Vec<(Expr, Expr)>, residual: Option<Expr>, on: Option<Expr> },
         }
         let mut best: HashMap<u32, Cand> = HashMap::new();
-        for i in 0..n {
-            let p = planned[i].as_ref().unwrap();
+        for (i, p) in planned.iter().enumerate().take(n) {
+            let p = p.as_ref().unwrap();
             best.insert(1 << i, Cand { rows: p.p.rows, cost: p.p.cost, cols: p.cols.clone(), order: vec![i], recipe: Recipe::Leaf(i) });
         }
         let full: u32 = (1 << n) - 1;
@@ -708,20 +709,20 @@ impl Planner<'_> {
         let root = best.get(&full).ok_or_else(|| Error::Runtime("join planning produced no plan".into()))?;
         let order = root.order.clone();
         // Materialise the physical tree from the recipes.
-        fn build(me: &Planner, mask: u32, best: &mut HashMap<u32, Cand>, planned: &mut [Option<Planned>], rels: &[&LogicalPlan]) -> Result<Planned> {
+        fn build(me: &Planner, mask: u32, best: &mut HashMap<u32, Cand>, planned: &mut [Option<Planned>]) -> Result<Planned> {
             let cand = best.remove(&mask).unwrap();
             match cand.recipe {
                 Recipe::Leaf(i) => Ok(planned[i].take().unwrap()),
                 Recipe::Join { l, r, algo, keys, residual, on } => {
-                    let lp = build(me, l, best, planned, rels)?;
-                    let rp = build(me, r, best, planned, rels)?;
+                    let lp = build(me, l, best, planned)?;
+                    let rp = build(me, r, best, planned)?;
                     let schema: Schema = lp.p.schema.iter().chain(&rp.p.schema).cloned().collect();
                     let p = me.make_join(lp, rp, JoinType::Inner, algo, keys, residual, on, schema, cand.rows, cand.cost)?;
                     Ok(Planned { p, cols: cand.cols })
                 }
             }
         }
-        let built = build(self, full, &mut best, &mut planned, &rels)?;
+        let built = build(self, full, &mut best, &mut planned)?;
         let pos = positions(&order);
         let mut result = built;
         if !constant.is_empty() {

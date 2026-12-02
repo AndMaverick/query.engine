@@ -231,7 +231,7 @@ fn transactions_and_snapshot_isolation() {
     run(&mut c1, "BEGIN; INSERT INTO t VALUES (3, 3); COMMIT");
     assert_eq!(q(&mut c2, "SELECT count(*) FROM t"), rows(&[&["2"]]));
     assert_eq!(err(&mut c1, "COMMIT"), "TXN");
-    assert_eq!(err(&mut c1, "BEGIN; BEGIN").len() > 0, true);
+    assert!(!err(&mut c1, "BEGIN; BEGIN").is_empty());
     assert_eq!(q(&mut c1, "PRAGMA integrity_check"), rows(&[&["ok"]]));
 }
 
